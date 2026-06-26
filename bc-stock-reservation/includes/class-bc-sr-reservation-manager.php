@@ -1,0 +1,418 @@
+<?php
+/**
+ * Reservation orchestration. Business Central remains inventory authority.
+ */
+
+defined('ABSPATH') || exit;
+
+class BC_SR_Reservation_Manager {
+
+    private static $api;
+
+    private static function api() {
+        if (!self::$api) {
+            self::$api = new BC_SR_API_Client();
+        }
+        return self::$api;
+    }
+
+    public static function reserve_cart_item($cart_item_key, $cart_item, $quantity) {
+        if (get_option('bc_sr_enable_reservations', 'yes') !== 'yes') {
+            return array('success' => true, 'skipped' => true);
+        }
+
+        $mapping = self::get_bc_mapping($cart_item);
+        if (empty($mapping['item_no'])) {
+            return array('success' => false, 'message' => __('Product is not linked to a Business Central item.', 'bc-stock-reservation'));
+        }
+
+        $session_id = BC_SR_Session::get_session_id();
+        $correlation_id = self::correlation_id();
+        $payload = array(
+            'idempotencyKey' => self::idempotency_key('reserve', array($session_id, $cart_item_key, $quantity, $mapping)),
+            'correlationId' => $correlation_id,
+            'wooSessionId' => $session_id,
+            'wooCustomerId' => BC_SR_Session::get_customer_id(),
+            'wooCartHash' => self::cart_hash(),
+            'wooCartItemKey' => $cart_item_key,
+            'itemNo' => $mapping['item_no'],
+            'variantCode' => $mapping['variant_code'],
+            'locationCode' => $mapping['location_code'],
+            'uomCode' => $mapping['uom_code'],
+            'quantity' => (float) $quantity,
+        );
+
+        $response = self::api()->reserve($payload);
+        if (empty($response['success'])) {
+            BC_SR_Database::add_failure('reserve', !empty($response['retryable']) ? 'warning' : 'critical', $cart_item_key, 0, $payload, $response['message'] ?? 'Reserve failed.');
+            return array('success' => false, 'message' => $response['message'] ?? __('Unable to reserve stock.', 'bc-stock-reservation'));
+        }
+
+        $reservation_id = BC_SR_Database::upsert_reservation(array(
+            'bc_reservation_id' => sanitize_text_field($response['reservationId'] ?? ''),
+            'session_id' => $session_id,
+            'customer_id' => BC_SR_Session::get_customer_id(),
+            'cart_hash' => self::cart_hash(),
+            'status' => self::normalize_status($response['status'] ?? 'reserved'),
+            'expires_at' => self::parse_datetime($response['expiresAt'] ?? ''),
+            'correlation_id' => $correlation_id,
+        ));
+
+        BC_SR_Database::upsert_reservation_line(array(
+            'reservation_id' => $reservation_id,
+            'bc_reservation_line_id' => sanitize_text_field($response['reservationLineId'] ?? ''),
+            'cart_item_key' => $cart_item_key,
+            'product_id' => intval($cart_item['product_id'] ?? 0),
+            'variation_id' => intval($cart_item['variation_id'] ?? 0),
+            'bc_item_no' => $mapping['item_no'],
+            'bc_variant_code' => $mapping['variant_code'],
+            'bc_location_code' => $mapping['location_code'],
+            'bc_uom_code' => $mapping['uom_code'],
+            'quantity' => (float) $quantity,
+            'reserved_qty_base' => (float) ($response['reservedQtyBase'] ?? 0),
+            'backorder_qty_base' => (float) ($response['backorderQtyBase'] ?? 0),
+            'status' => 'reserved',
+            'expires_at' => self::parse_datetime($response['expiresAt'] ?? ''),
+        ));
+
+        BC_SR_Database::add_audit('reservation', $response['reservationId'] ?? '', 'reserve', '', 'reserved', 'Cart item reserved.', $correlation_id);
+
+        return array(
+            'success' => true,
+            'reservation_id' => $response['reservationId'] ?? '',
+            'reservation_line_id' => $response['reservationLineId'] ?? '',
+            'reserved_qty' => (float) ($response['reservedQtyBase'] ?? 0),
+            'backorder_qty' => (float) ($response['backorderQtyBase'] ?? 0),
+            'expires_at' => self::parse_datetime($response['expiresAt'] ?? ''),
+            'has_backorder' => ((float) ($response['backorderQtyBase'] ?? 0)) > 0,
+        );
+    }
+
+    public static function release_cart_item($cart_item_key) {
+        $session_id = BC_SR_Session::get_session_id();
+        $line = BC_SR_Database::get_active_line($session_id, $cart_item_key);
+        if (!$line || empty($line->bc_reservation_id)) {
+            return array('success' => true);
+        }
+
+        $payload = array(
+            'idempotencyKey' => self::idempotency_key('release_line', array($line->bc_reservation_id, $cart_item_key)),
+            'correlationId' => self::correlation_id(),
+            'reservationId' => $line->bc_reservation_id,
+            'wooCartItemKey' => $cart_item_key,
+        );
+
+        $response = self::api()->release_line($payload);
+        if (!empty($response['success'])) {
+            BC_SR_Database::update_line_status($line->id, 'released');
+            BC_SR_Database::add_audit('reservation', $line->bc_reservation_id, 'release_line', 'reserved', 'released', 'Cart item line released.', $payload['correlationId']);
+            return array('success' => true);
+        }
+
+        BC_SR_Database::enqueue_outbox('release_line', $payload['idempotencyKey'], $payload, $payload['correlationId']);
+        BC_SR_Database::add_failure('release_line', 'warning', $line->bc_reservation_id, 0, $payload, $response['message'] ?? 'Release line failed.');
+        return array('success' => false, 'message' => $response['message'] ?? 'Release line queued for retry.');
+    }
+
+    public static function convert_to_pending_order($order_id) {
+        $order = wc_get_order($order_id);
+        if (!$order) {
+            return false;
+        }
+
+        $session_id = BC_SR_Session::get_session_id();
+        $reservations = BC_SR_Database::get_active_by_session($session_id);
+        $ok = true;
+
+        foreach ($reservations as $reservation) {
+            $payload = array(
+                'idempotencyKey' => self::idempotency_key('convert', array($reservation->bc_reservation_id, $order_id)),
+                'correlationId' => self::correlation_id(),
+                'reservationId' => $reservation->bc_reservation_id,
+                'wooOrderId' => (int) $order_id,
+                'wooOrderNo' => (string) $order->get_order_number(),
+            );
+
+            $response = self::api()->convert_to_pending_order($payload);
+            if (!empty($response['success'])) {
+                BC_SR_Database::update_reservation_order($reservation->id, $order_id, (string) $order->get_order_number());
+                BC_SR_Database::update_reservation_status($reservation->id, 'pendingOrder');
+                self::persist_order_line_links($reservation, $order);
+                BC_SR_Database::add_audit('reservation', $reservation->bc_reservation_id, 'convert', 'reserved', 'pendingOrder', 'Woo order created.', $payload['correlationId']);
+            } else {
+                $ok = false;
+                BC_SR_Database::enqueue_outbox('convert', $payload['idempotencyKey'], $payload, $payload['correlationId']);
+                BC_SR_Database::add_failure('convert', 'critical', $reservation->bc_reservation_id, $order_id, $payload, $response['message'] ?? 'Convert failed.');
+                BC_SR_Database::update_reservation_status($reservation->id, 'manualReview', $response['message'] ?? 'Convert failed.');
+            }
+        }
+
+        return $ok;
+    }
+
+    public static function mark_manual_review_for_order($order_id, $reason) {
+        $reservations = self::get_reservations_for_order($order_id);
+        foreach ($reservations as $reservation) {
+            $payload = array(
+                'idempotencyKey' => self::idempotency_key('manual_review', array($reservation->bc_reservation_id, $order_id, $reason)),
+                'correlationId' => self::correlation_id(),
+                'reservationId' => $reservation->bc_reservation_id,
+                'reason' => $reason,
+            );
+            BC_SR_Database::enqueue_outbox('manual_review', $payload['idempotencyKey'], $payload, $payload['correlationId']);
+            self::api()->mark_manual_review($payload);
+            BC_SR_Database::update_reservation_status($reservation->id, 'manualReview', $reason);
+        }
+    }
+
+    public static function confirm_sync($order_id, $bc_sales_order_system_id, $bc_sales_order_no, $lines = array()) {
+        $reservations = self::get_reservations_for_order($order_id);
+        foreach ($reservations as $reservation) {
+            $payload = array(
+                'idempotencyKey' => self::idempotency_key('confirm_sync', array($reservation->bc_reservation_id, $order_id, $bc_sales_order_system_id)),
+                'correlationId' => self::correlation_id(),
+                'reservationId' => $reservation->bc_reservation_id,
+                'wooOrderId' => (int) $order_id,
+                'bcSalesOrderSystemId' => $bc_sales_order_system_id,
+                'bcSalesOrderNo' => $bc_sales_order_no,
+            );
+
+            $response = self::api()->confirm_sync($payload);
+            if (!empty($response['success'])) {
+                BC_SR_Database::update_reservation_status($reservation->id, 'confirmed');
+                self::create_backorders_for_confirmed_order($reservation, $order_id, $bc_sales_order_system_id, $bc_sales_order_no, $lines);
+            } else {
+                BC_SR_Database::enqueue_outbox('confirm_sync', $payload['idempotencyKey'], $payload, $payload['correlationId']);
+                BC_SR_Database::add_failure('confirm_sync', 'critical', $reservation->bc_reservation_id, $order_id, $payload, $response['message'] ?? 'Confirm sync failed.');
+                BC_SR_Database::update_reservation_status($reservation->id, 'manualReview', $response['message'] ?? 'Confirm sync failed.');
+            }
+        }
+    }
+
+    public static function get_availability_for_cart_item($cart_item, $bypass_cache = false) {
+        $mapping = self::get_bc_mapping($cart_item);
+        if (empty($mapping['item_no'])) {
+            return null;
+        }
+
+        $cache_key = 'bc_sr_avail_' . md5(serialize(array(
+            $mapping['item_no'],
+            $mapping['variant_code'],
+            $mapping['location_code'],
+            $mapping['uom_code']
+        )));
+
+        if (!$bypass_cache) {
+            $cached = get_transient($cache_key);
+            if (false !== $cached) {
+                return $cached;
+            }
+        }
+
+        $response = self::api()->get_availability(array(
+            'itemNo' => $mapping['item_no'],
+            'variantCode' => $mapping['variant_code'],
+            'locationCode' => $mapping['location_code'],
+            'uomCode' => $mapping['uom_code'],
+        ));
+
+        if (empty($response['success'])) {
+            return null;
+        }
+
+        $result = array(
+            'physical_qty' => (float) ($response['physicalQtyBase'] ?? 0),
+            'reserved_qty' => (float) ($response['reservedQtyBase'] ?? 0),
+            'pending_order_qty' => (float) ($response['pendingOrderQtyBase'] ?? 0),
+            'available_qty' => (float) ($response['availableQtyBase'] ?? 0),
+            'backordered_qty' => (float) ($response['backorderQtyBase'] ?? 0),
+        );
+
+        set_transient($cache_key, $result, 60);
+
+        return $result;
+    }
+
+    public static function process_outbox() {
+        $items = BC_SR_Database::get_due_outbox(25);
+        foreach ($items as $item) {
+            $payload = json_decode($item->payload, true);
+            if (!is_array($payload)) {
+                BC_SR_Database::mark_outbox_retry($item->id, 'Invalid outbox payload.', intval($item->retry_count) + 1);
+                continue;
+            }
+            $response = self::api()->execute_outbox_operation($item->operation_type, $payload);
+            if (!empty($response['success'])) {
+                BC_SR_Database::mark_outbox_done($item->id, $response);
+            } else {
+                BC_SR_Database::mark_outbox_retry($item->id, $response['message'] ?? 'Outbox operation failed.', intval($item->retry_count) + 1);
+            }
+        }
+    }
+
+    public static function release_expired_local_cache() {
+        $reservations = BC_SR_Database::get_expired_reserved(100);
+        foreach ($reservations as $reservation) {
+            $payload = array(
+                'idempotencyKey' => self::idempotency_key('expire_release', array($reservation->bc_reservation_id, $reservation->expires_at)),
+                'correlationId' => self::correlation_id(),
+                'reservationId' => $reservation->bc_reservation_id,
+                'reason' => 'ExpiredLocalCleanup',
+            );
+            $response = self::api()->release($payload);
+            if (!empty($response['success'])) {
+                BC_SR_Database::update_reservation_status($reservation->id, 'expired');
+                BC_SR_Database::update_lines_status_by_reservation($reservation->id, 'expired');
+                BC_SR_Database::add_audit('reservation', $reservation->bc_reservation_id, 'expire', 'reserved', 'expired', 'Expired reservation released by WooCommerce cleanup.', $payload['correlationId']);
+            } else {
+                BC_SR_Database::enqueue_outbox('release', $payload['idempotencyKey'], $payload, $payload['correlationId']);
+                BC_SR_Database::add_failure('expiry', 'warning', $reservation->bc_reservation_id, intval($reservation->woo_order_id), $payload, $response['message'] ?? 'Expired reservation release queued.');
+            }
+        }
+    }
+
+    public static function get_bc_mapping($cart_item_or_product) {
+        $product_id = is_array($cart_item_or_product) ? intval($cart_item_or_product['product_id'] ?? 0) : intval($cart_item_or_product);
+        $variation_id = is_array($cart_item_or_product) ? intval($cart_item_or_product['variation_id'] ?? 0) : 0;
+        $lookup_id = $variation_id ?: $product_id;
+
+        $item_no = get_post_meta($lookup_id, '_bc_item_no', true);
+        if (!$item_no && $variation_id) {
+            $item_no = get_post_meta($product_id, '_bc_item_no', true);
+        }
+        if (!$item_no) {
+            $item_no = get_post_meta($lookup_id, '_sku', true);
+        }
+
+        $variant_code = get_post_meta($lookup_id, '_bc_variant_code', true);
+        $location_code = get_post_meta($lookup_id, '_bc_location_code', true);
+        if (!$location_code) {
+            $location_code = get_option('bc_sr_website_location_code', '');
+        }
+        $uom_code = get_post_meta($lookup_id, '_bc_uom_code', true);
+        if (!$uom_code) {
+            $uom_code = get_option('bc_sr_default_uom_code', 'PCS');
+        }
+
+        return array(
+            'item_no' => sanitize_text_field($item_no),
+            'variant_code' => sanitize_text_field($variant_code),
+            'location_code' => sanitize_text_field($location_code),
+            'uom_code' => sanitize_text_field($uom_code),
+        );
+    }
+
+    private static function persist_order_line_links($reservation, $order) {
+        global $wpdb;
+        $lines = BC_SR_Database::get_lines_for_reservation($reservation->id);
+        foreach ($order->get_items() as $item_id => $item) {
+            $cart_item_key = $item->get_meta('_bc_sr_cart_item_key', true);
+            foreach ($lines as $line) {
+                if ($line->cart_item_key === $cart_item_key) {
+                    $wpdb->update(BC_SR_Database::table(BC_SR_Database::LINES_TABLE), array(
+                        'woo_order_line_id' => intval($item_id),
+                        'updated_at' => current_time('mysql'),
+                    ), array('id' => $line->id));
+                }
+            }
+        }
+    }
+
+    private static function create_backorders_for_confirmed_order($reservation, $order_id, $bc_sales_order_system_id, $bc_sales_order_no, $sales_lines) {
+        $lines = BC_SR_Database::get_lines_for_reservation($reservation->id);
+        foreach ($lines as $line) {
+            if ((float) $line->backorder_qty_base <= 0) {
+                continue;
+            }
+            $bc_sales_line_system_id = self::find_sales_line_system_id($line->woo_order_line_id, $sales_lines);
+            $payload = array(
+                'idempotencyKey' => self::idempotency_key('backorder', array($order_id, $line->woo_order_line_id, $bc_sales_line_system_id)),
+                'correlationId' => self::correlation_id(),
+                'wooOrderId' => (int) $order_id,
+                'wooOrderNo' => (string) $order_id,
+                'wooOrderLineId' => (int) $line->woo_order_line_id,
+                'bcSalesOrderSystemId' => $bc_sales_order_system_id,
+                'bcSalesOrderNo' => $bc_sales_order_no,
+                'bcSalesLineSystemId' => $bc_sales_line_system_id,
+                'itemNo' => $line->bc_item_no,
+                'variantCode' => $line->bc_variant_code,
+                'locationCode' => $line->bc_location_code,
+                'uomCode' => $line->bc_uom_code,
+                'quantity' => (float) $line->backorder_qty_base,
+            );
+            $response = self::api()->create_or_update_backorder($payload);
+            if (empty($response['success'])) {
+                BC_SR_Database::enqueue_outbox('backorder', $payload['idempotencyKey'], $payload, $payload['correlationId']);
+                BC_SR_Database::add_failure('backorder', 'warning', $reservation->bc_reservation_id, $order_id, $payload, $response['message'] ?? 'Backorder creation failed.');
+            } else {
+                BC_SR_Database::upsert_sync_link(array(
+                    'woo_order_id' => $order_id,
+                    'woo_order_line_id' => intval($line->woo_order_line_id),
+                    'bc_reservation_id' => $reservation->bc_reservation_id,
+                    'bc_sales_order_system_id' => $bc_sales_order_system_id,
+                    'bc_sales_order_no' => $bc_sales_order_no,
+                    'bc_sales_line_system_id' => $bc_sales_line_system_id,
+                    'status' => 'linked',
+                ));
+            }
+        }
+    }
+
+    private static function find_sales_line_system_id($woo_order_line_id, $sales_lines) {
+        foreach ((array) $sales_lines as $line) {
+            if (intval($line['woo_order_line_id'] ?? 0) === intval($woo_order_line_id)) {
+                return sanitize_text_field($line['bc_sales_line_system_id'] ?? '');
+            }
+        }
+        return '00000000-0000-0000-0000-000000000000';
+    }
+
+    private static function get_reservations_for_order($order_id) {
+        global $wpdb;
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM " . BC_SR_Database::table(BC_SR_Database::RESERVATIONS_TABLE) . " WHERE woo_order_id = %d OR (woo_order_id = 0 AND session_id = %s)",
+            $order_id,
+            BC_SR_Session::get_session_id()
+        ));
+    }
+
+    private static function cart_hash() {
+        return WC()->cart ? md5(wp_json_encode(WC()->cart->get_cart_for_session())) : '';
+    }
+
+    private static function idempotency_key($operation, $parts) {
+        return substr($operation . '-' . hash('sha256', wp_json_encode($parts)), 0, 150);
+    }
+
+    private static function correlation_id() {
+        return 'wc-' . wp_generate_uuid4();
+    }
+
+    private static function normalize_status($status) {
+        $status = str_replace(' ', '', lcfirst((string) $status));
+        return $status ?: 'reserved';
+    }
+
+    private static function parse_datetime($datetime) {
+        if (!$datetime) {
+            return null;
+        }
+        try {
+            $dt = new DateTime($datetime);
+            return $dt->format('Y-m-d H:i:s');
+        } catch (Exception $e) {
+            return null;
+        }
+    }
+}
+
+add_action('bc_sr_process_outbox', array('BC_SR_Reservation_Manager', 'process_outbox'));
+add_action('bc_sr_release_expired_reservations', array('BC_SR_Reservation_Manager', 'release_expired_local_cache'));
+
+add_action('bc_sr_existing_sync_success', function ($order_id, $bc_sales_order_system_id, $bc_sales_order_no, $lines = array()) {
+    BC_SR_Reservation_Manager::confirm_sync($order_id, $bc_sales_order_system_id, $bc_sales_order_no, $lines);
+}, 10, 4);
+
+add_action('bc_sr_existing_sync_failure', function ($order_id, $reason = 'Existing order sync failed') {
+    BC_SR_Reservation_Manager::mark_manual_review_for_order($order_id, $reason);
+}, 10, 2);

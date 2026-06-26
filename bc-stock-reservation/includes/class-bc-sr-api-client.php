@@ -1,0 +1,319 @@
+<?php
+/**
+ * Business Central OAuth/OData action API client.
+ */
+
+defined('ABSPATH') || exit;
+
+class BC_SR_API_Client {
+
+    private $tenant_id;
+    private $client_id;
+    private $environment;
+    private $company_id;
+    private $company_name;
+    private $service_name;
+    private $timeout;
+
+    public function __construct() {
+        $this->tenant_id    = trim((string) get_option('bc_sr_tenant_id', ''));
+        $this->client_id    = trim((string) get_option('bc_sr_client_id', ''));
+        $this->environment  = trim((string) get_option('bc_sr_environment', 'production'));
+        $this->company_id   = trim((string) get_option('bc_sr_company_id', ''));
+        $this->company_name = trim((string) get_option('bc_sr_company_name', ''));
+        $this->service_name = trim((string) get_option('bc_sr_actions_service_name', 'BCSR_API_Actions'));
+        $this->timeout      = max(5, intval(get_option('bc_sr_api_timeout', 20)));
+    }
+
+    public function is_configured() {
+        return $this->tenant_id && $this->client_id && BC_SR_Secure_Settings::is_secret_configured()
+            && ($this->company_name || $this->company_id);
+    }
+
+    public function reserve($payload) {
+        return $this->call_action('Reserve', $payload);
+    }
+
+    public function release($payload) {
+        return $this->call_action('Release', $payload);
+    }
+
+    public function release_line($payload) {
+        return $this->call_action('ReleaseLine', $payload);
+    }
+
+    public function convert_to_pending_order($payload) {
+        return $this->call_action('ConvertToPendingOrder', $payload);
+    }
+
+    public function confirm_sync($payload) {
+        return $this->call_action('ConfirmSync', $payload);
+    }
+
+    public function mark_manual_review($payload) {
+        return $this->call_action('MarkManualReview', $payload);
+    }
+
+    public function create_or_update_backorder($payload) {
+        return $this->call_action('CreateOrUpdateBackorder', $payload);
+    }
+
+    public function get_availability($payload) {
+        return $this->call_action('GetAvailability', $payload, 1);
+    }
+
+    public function get_bc_sales_order_lines($sales_order_id) {
+        if (!$this->is_configured()) {
+            return false;
+        }
+
+        $company_id = $this->company_id;
+        $token = $this->get_access_token();
+        if (!$token) {
+            return false;
+        }
+
+        $is_guid = preg_match('/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i', $sales_order_id);
+        if (!$is_guid) {
+            $url = sprintf(
+                "https://api.businesscentral.dynamics.com/v2.0/%s/%s/api/v2.0/companies(%s)/salesOrders?\$filter=number eq '%s'",
+                rawurlencode($this->tenant_id),
+                rawurlencode($this->environment),
+                rawurlencode($company_id),
+                rawurlencode($sales_order_id)
+            );
+            $response = wp_remote_get($url, array(
+                'headers' => array(
+                    'Authorization'    => 'Bearer ' . $token,
+                    'Accept'           => 'application/json',
+                ),
+                'timeout' => $this->timeout,
+            ));
+            if (is_wp_error($response)) {
+                return false;
+            }
+            $body = json_decode(wp_remote_retrieve_body($response), true);
+            if (empty($body['value'][0]['id'])) {
+                return false;
+            }
+            $sales_order_id = $body['value'][0]['id'];
+        }
+
+        $url = sprintf(
+            'https://api.businesscentral.dynamics.com/v2.0/%s/%s/api/v2.0/companies(%s)/salesOrders(%s)/salesOrderLines',
+            rawurlencode($this->tenant_id),
+            rawurlencode($this->environment),
+            rawurlencode($company_id),
+            rawurlencode($sales_order_id)
+        );
+
+        $response = wp_remote_get($url, array(
+            'headers' => array(
+                'Authorization'    => 'Bearer ' . $token,
+                'Accept'           => 'application/json',
+            ),
+            'timeout' => $this->timeout,
+        ));
+
+        if (is_wp_error($response)) {
+            return false;
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        $body = json_decode(wp_remote_retrieve_body($response), true);
+
+        if ($status >= 400 || !isset($body['value'])) {
+            return false;
+        }
+
+        return $body['value'];
+    }
+
+    public function execute_outbox_operation($operation_type, $payload) {
+        switch ($operation_type) {
+            case 'release':
+                return $this->release($payload);
+            case 'release_line':
+                return $this->release_line($payload);
+            case 'convert':
+                return $this->convert_to_pending_order($payload);
+            case 'confirm_sync':
+                return $this->confirm_sync($payload);
+            case 'manual_review':
+                return $this->mark_manual_review($payload);
+            case 'backorder':
+                return $this->create_or_update_backorder($payload);
+        }
+
+        return array(
+            'success' => false,
+            'retryable' => false,
+            'errorCode' => 'UNKNOWN_OPERATION',
+            'message' => 'Unknown outbox operation type.',
+        );
+    }
+
+    private function call_action($action, $payload, $max_attempts = 3) {
+        if (!$this->is_configured()) {
+            return array(
+                'success' => false,
+                'retryable' => false,
+                'errorCode' => 'CONFIGURATION_MISSING',
+                'message' => __('Business Central API is not configured.', 'bc-stock-reservation'),
+            );
+        }
+
+        $correlation_id = $payload['CorrelationId'] ?? $payload['correlationId'] ?? wp_generate_uuid4();
+        $url = $this->get_action_url($action);
+        $last_error = null;
+
+        for ($attempt = 1; $attempt <= $max_attempts; $attempt++) {
+            $token = $this->get_access_token($attempt > 1);
+            if (!$token) {
+                $last_error = array(
+                    'success' => false,
+                    'retryable' => true,
+                    'errorCode' => 'AUTH_FAILED',
+                    'message' => 'OAuth token request failed.',
+                );
+                continue;
+            }
+
+            $response = wp_remote_post($url, array(
+                'headers' => array(
+                    'Authorization'    => 'Bearer ' . $token,
+                    'Content-Type'     => 'application/json',
+                    'Accept'           => 'application/json',
+                    'x-correlation-id' => $correlation_id,
+                ),
+                'body'    => wp_json_encode($payload),
+                'timeout' => $this->timeout,
+            ));
+
+            $parsed = $this->parse_response($response, $action);
+            if (!empty($parsed['success'])) {
+                return $parsed;
+            }
+
+            $last_error = $parsed;
+            if (empty($parsed['retryable'])) {
+                return $parsed;
+            }
+
+            usleep(min(250000 * $attempt, 1000000));
+        }
+
+        return $last_error ?: array(
+            'success' => false,
+            'retryable' => true,
+            'errorCode' => 'API_FAILED',
+            'message' => 'Business Central API request failed.',
+        );
+    }
+
+    private function get_action_url($action) {
+        $company_segment = $this->company_name
+            ? "Company('" . rawurlencode($this->company_name) . "')"
+            : 'Company(' . rawurlencode($this->company_id) . ')';
+
+        return sprintf(
+            'https://api.businesscentral.dynamics.com/v2.0/%s/%s/ODataV4/%s/%s_%s',
+            rawurlencode($this->tenant_id),
+            rawurlencode($this->environment),
+            $company_segment,
+            rawurlencode($this->service_name),
+            rawurlencode($action)
+        );
+    }
+
+    private function get_token_url() {
+        return sprintf(
+            'https://login.microsoftonline.com/%s/oauth2/v2.0/token',
+            rawurlencode($this->tenant_id)
+        );
+    }
+
+    private function get_access_token($force_refresh = false) {
+        $cache_key = 'bc_sr_access_token_' . md5($this->tenant_id . '|' . $this->client_id);
+        if (!$force_refresh) {
+            $cached = get_transient($cache_key);
+            if ($cached) {
+                return $cached;
+            }
+        }
+
+        $secret = BC_SR_Secure_Settings::get_client_secret();
+        $response = wp_remote_post($this->get_token_url(), array(
+            'body' => array(
+                'grant_type'    => 'client_credentials',
+                'client_id'     => $this->client_id,
+                'client_secret' => $secret,
+                'scope'         => 'https://api.businesscentral.dynamics.com/.default',
+            ),
+            'timeout' => $this->timeout,
+        ));
+
+        if (is_wp_error($response)) {
+            BC_SR_Database::add_failure('oauth', 'critical', $this->client_id, 0, array(), $response->get_error_message());
+            return false;
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        $body = json_decode(wp_remote_retrieve_body($response), true);
+        if ($status >= 400 || empty($body['access_token'])) {
+            BC_SR_Database::add_failure('oauth', 'critical', $this->client_id, 0, $body ?: array(), 'OAuth token response was invalid.');
+            return false;
+        }
+
+        $ttl = max(60, intval($body['expires_in'] ?? 3600) - 120);
+        set_transient($cache_key, $body['access_token'], $ttl);
+        return $body['access_token'];
+    }
+
+    private function parse_response($response, $action) {
+        if (is_wp_error($response)) {
+            return array(
+                'success' => false,
+                'retryable' => true,
+                'errorCode' => 'NETWORK_FAILURE',
+                'message' => $response->get_error_message(),
+            );
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        $raw = wp_remote_retrieve_body($response);
+        $data = json_decode($raw, true);
+
+        if ($status === 401 || $status === 403) {
+            return array('success' => false, 'retryable' => true, 'errorCode' => 'AUTH_FAILED', 'message' => 'Business Central authentication failed.');
+        }
+
+        if ($status === 429 || $status >= 500) {
+            return array('success' => false, 'retryable' => true, 'errorCode' => 'BC_RETRYABLE_' . $status, 'message' => 'Business Central returned a retryable error.');
+        }
+
+        if ($status >= 400) {
+            return array(
+                'success' => false,
+                'retryable' => false,
+                'errorCode' => $data['error']['code'] ?? 'BC_ERROR_' . $status,
+                'message' => $data['error']['message'] ?? 'Business Central request failed.',
+                'statusCode' => $status,
+            );
+        }
+
+        $value = $data['value'] ?? $data[$action . '_Result'] ?? $data;
+        if (is_string($value)) {
+            $decoded = json_decode($value, true);
+            if (is_array($decoded)) {
+                return $decoded + array('retryable' => false);
+            }
+        }
+
+        if (is_array($value)) {
+            return $value + array('success' => true, 'retryable' => false);
+        }
+
+        return array('success' => true, 'retryable' => false, 'raw' => $raw);
+    }
+}

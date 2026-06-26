@@ -1,0 +1,93 @@
+<?php
+/**
+ * Plugin Name: BC Stock Reservation
+ * Plugin URI: https://example.com/bc-stock-reservation
+ * Description: Stock hold and cart reservation for WooCommerce with Microsoft Dynamics 365 Business Central integration. Works alongside existing BC sync without modifying it.
+ * Version: 1.0.0
+ * Author: Bornov Engineering
+ * Author URI: https://example.com
+ * Requires at least: 6.0
+ * Requires PHP: 7.4
+ * WC requires at least: 7.0
+ * WC tested up to: 9.0
+ * License: GPL v2 or later
+ * Text Domain: bc-stock-reservation
+ */
+
+defined('ABSPATH') || exit;
+
+define('BC_SR_VERSION', '1.0.0');
+define('BC_SR_PLUGIN_FILE', __FILE__);
+define('BC_SR_PLUGIN_DIR', plugin_dir_path(__FILE__));
+define('BC_SR_PLUGIN_URL', plugin_dir_url(__FILE__));
+
+final class BC_Stock_Reservation {
+
+    private static $instance = null;
+
+    public static function instance() {
+        if (null === self::$instance) {
+            self::$instance = new self();
+        }
+        return self::$instance;
+    }
+
+    private function __construct() {
+        $this->includes();
+        $this->init_hooks();
+    }
+
+    private function includes() {
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-database.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-secure-settings.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-api-client.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-session.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-reservation-manager.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-cart-handler.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-checkout-handler.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-frontend.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-admin.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-ajax.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-sync-adapter.php';
+    }
+
+    private function init_hooks() {
+        register_activation_hook(__FILE__, array('BC_SR_Database', 'activate'));
+        register_deactivation_hook(__FILE__, array('BC_SR_Database', 'deactivate'));
+
+        add_action('before_woocommerce_init', array($this, 'declare_wc_compatibility'));
+        add_action('plugins_loaded', array($this, 'on_plugins_loaded'));
+        add_action('init', array('BC_SR_Session', 'init'));
+    }
+
+    public function declare_wc_compatibility() {
+        if (class_exists('\Automattic\WooCommerce\Utilities\FeaturesUtil')) {
+            \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility('custom_order_tables', __FILE__, true);
+            \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility('cart_checkout_blocks', __FILE__, true);
+        }
+    }
+
+    public function on_plugins_loaded() {
+        if (!class_exists('WooCommerce')) {
+            add_action('admin_notices', array($this, 'woocommerce_missing_notice'));
+            return;
+        }
+
+        BC_SR_Cart_Handler::init();
+        BC_SR_Checkout_Handler::init();
+        BC_SR_Frontend::init();
+        BC_SR_Admin::init();
+        BC_SR_Ajax::init();
+        BC_SR_Sync_Adapter::init();
+    }
+
+    public function woocommerce_missing_notice() {
+        echo '<div class="error"><p><strong>BC Stock Reservation</strong> requires WooCommerce to be installed and active.</p></div>';
+    }
+}
+
+function bc_stock_reservation() {
+    return BC_Stock_Reservation::instance();
+}
+
+bc_stock_reservation();

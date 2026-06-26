@@ -1,0 +1,49 @@
+.bc-sr-stock-display {
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    background: #f7f7f7;
+    border-left: 3px solid #2ea44f;
+    font-size: 14px;
+}
+
+.bc-sr-stock-display .bc-sr-backorder-notice {
+    display: block;
+    margin-top: 4px;
+    color: #856404;
+}
+
+.bc-sr-timer {
+    background: #fff3cd;
+    border: 1px solid #ffc107;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    border-radius: 4px;
+    font-size: 15px;
+}
+
+.bc-sr-timer.bc-sr-warning {
+    background: #f8d7da;
+    border-color: #f5c6cb;
+    animation: bc-sr-pulse 1s infinite;
+}
+
+.bc-sr-timer.bc-sr-expired {
+    background: #f8d7da;
+    border-color: #dc3545;
+}
+
+.bc-sr-countdown {
+    font-weight: bold;
+    font-family: monospace;
+    font-size: 18px;
+}
+
+.bc-sr-item-backorder {
+    color: #856404;
+    font-style: italic;
+}
+
+@keyframes bc-sr-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.7; }
+}
