@@ -62,11 +62,17 @@ class BC_SR_Frontend {
             return;
         }
 
-        $data = BC_SR_Reservation_Manager::get_availability_for_cart_item(array(
+        $cart_item = array(
             'product_id' => $product->get_parent_id() ?: $product->get_id(),
             'variation_id' => $product->is_type('variation') ? $product->get_id() : 0,
-        ));
-        if (!$data) {
+        );
+
+        $data = BC_SR_Reservation_Manager::get_availability_for_cart_item($cart_item);
+        if ($data === false) {
+            BC_SR_Reservation_Manager::log_availability_check_failure($cart_item);
+            return;
+        }
+        if (!$data || !BC_SR_Reservation_Manager::reservations_allowed($data)) {
             return;
         }
 
@@ -76,7 +82,7 @@ class BC_SR_Frontend {
             sprintf(__('%s available now', 'bc-stock-reservation'), number_format($available, 0))
         ) . '</span>';
 
-        if ($available <= 0 && get_option('bc_sr_enable_backorders', 'yes') === 'yes') {
+        if ($available <= 0 && BC_SR_Reservation_Manager::backorders_allowed($data)) {
             echo '<span class="bc-sr-backorder-notice">' .
                 esc_html__('This item is available on backorder.', 'bc-stock-reservation') .
                 '</span>';

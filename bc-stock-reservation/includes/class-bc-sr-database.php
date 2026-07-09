@@ -407,6 +407,46 @@ class BC_SR_Database {
             'created_at' => $now,
             'updated_at' => $now,
         ));
+
+        if ($severity === 'critical') {
+            self::maybe_notify_admin_critical($type, $related_id, $woo_order_id, $error);
+        }
+    }
+
+    /**
+     * Emails the site admin about a critical failure, rate-limited to one
+     * email per failure_type per hour so a repeating error doesn't spam
+     * the inbox.
+     */
+    private static function maybe_notify_admin_critical($type, $related_id, $woo_order_id, $error) {
+        $rate_limit_key = 'bc_sr_critical_notified_' . $type;
+        if (get_transient($rate_limit_key)) {
+            return;
+        }
+        set_transient($rate_limit_key, 1, HOUR_IN_SECONDS);
+
+        $admin_email = get_option('admin_email');
+        if (!$admin_email) {
+            return;
+        }
+
+        $subject = sprintf(
+            /* translators: 1: site name, 2: failure type */
+            __('[%1$s] Critical Business Central error: %2$s', 'bc-stock-reservation'),
+            get_bloginfo('name'),
+            $type
+        );
+
+        $body = sprintf(
+            /* translators: 1: failure type, 2: related ID, 3: Woo order ID, 4: error message */
+            __("A critical Business Central failure was logged.\n\nType: %1\$s\nRelated ID: %2\$s\nWoo Order ID: %3\$s\nError: %4\$s\n\nSee WooCommerce > BC Reservation Recovery for details.", 'bc-stock-reservation'),
+            $type,
+            $related_id,
+            $woo_order_id,
+            $error
+        );
+
+        wp_mail($admin_email, $subject, $body);
     }
 
     public static function add_audit($entity_type, $entity_id, $action, $old_status, $new_status, $message, $correlation_id = '') {

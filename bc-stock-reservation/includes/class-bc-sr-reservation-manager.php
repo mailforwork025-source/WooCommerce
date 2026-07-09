@@ -26,6 +26,16 @@ class BC_SR_Reservation_Manager {
             return array('success' => false, 'message' => __('Product is not linked to a Business Central item.', 'bc-stock-reservation'));
         }
 
+        $availability = self::get_availability_for_cart_item($cart_item);
+        if ($availability === false) {
+            self::log_availability_check_failure($cart_item);
+            return array('success' => false, 'message' => __('Unable to verify stock right now, please try again.', 'bc-stock-reservation'));
+        }
+
+        if (!self::reservations_allowed($availability)) {
+            return array('success' => true, 'skipped' => true);
+        }
+
         $session_id = BC_SR_Session::get_session_id();
         $correlation_id = self::correlation_id();
         $payload = array(
@@ -217,7 +227,7 @@ class BC_SR_Reservation_Manager {
         ));
 
         if (empty($response['success'])) {
-            return null;
+            return false;
         }
 
         $result = array(
@@ -226,11 +236,59 @@ class BC_SR_Reservation_Manager {
             'pending_order_qty' => (float) ($response['pendingOrderQtyBase'] ?? 0),
             'available_qty' => (float) ($response['availableQtyBase'] ?? 0),
             'backordered_qty' => (float) ($response['backorderQtyBase'] ?? 0),
+            'backorder_enabled' => !empty($response['backorderEnabled']),
+            'reservation_enabled' => !empty($response['reservationEnabled']),
         );
 
         set_transient($cache_key, $result, 60);
 
         return $result;
+    }
+
+    /**
+     * Backorders require both the site-wide kill switch and BC's per-item
+     * backorderEnabled flag. bc_sr_enable_backorders only controls whether
+     * backorder functionality is active on the site at all - BC is the
+     * sole authority on whether any specific item allows it. $availability_data
+     * must be an array (a successful check); false (the check itself failed)
+     * and null (no BC mapping) both safely resolve to "not allowed" here -
+     * callers that need to react to a genuine check failure (rather than a
+     * simple "doesn't apply") must test for === false themselves first.
+     */
+    public static function backorders_allowed($availability_data) {
+        if (get_option('bc_sr_enable_backorders', 'yes') !== 'yes') {
+            return false;
+        }
+        return is_array($availability_data) && !empty($availability_data['backorder_enabled']);
+    }
+
+    /**
+     * Same contract as backorders_allowed(), for reservationEnabled.
+     */
+    public static function reservations_allowed($availability_data) {
+        if (get_option('bc_sr_enable_reservations', 'yes') !== 'yes') {
+            return false;
+        }
+        return is_array($availability_data) && !empty($availability_data['reservation_enabled']);
+    }
+
+    /**
+     * Logs a critical failure when a BC availability check genuinely fails
+     * (network/timeout/malformed response) - distinct from null (no BC
+     * mapping, expected) or an explicit reservationEnabled/backorderEnabled:
+     * false from BC. An unreachable BC must never be silently treated as
+     * "not applicable to this item."
+     */
+    public static function log_availability_check_failure($cart_item) {
+        $mapping = self::get_bc_mapping($cart_item);
+        BC_SR_Database::add_failure(
+            'bc_availability_check_failed',
+            'critical',
+            $mapping['item_no'] ?? '',
+            0,
+            $mapping,
+            'GetAvailability failed or was unreachable while checking reservation/backorder eligibility.'
+        );
     }
 
     public static function process_outbox() {

@@ -11,6 +11,40 @@ class BC_SR_Admin {
         add_action('admin_menu', array(__CLASS__, 'add_menu'));
         add_action('admin_init', array(__CLASS__, 'register_settings'));
         add_action('admin_post_bc_sr_save_secret', array(__CLASS__, 'save_secret'));
+        add_action('woocommerce_product_options_stock_fields', array(__CLASS__, 'lock_native_backorders_field'), 20);
+        add_action('woocommerce_admin_process_product_object', array(__CLASS__, 'freeze_native_backorders_field'));
+    }
+
+    /**
+     * BC's per-item backorderEnabled flag is now the sole authority for
+     * backorders, so the native "Allow backorders?" field is disabled in
+     * the UI to prevent shop managers from setting it independently.
+     */
+    public static function lock_native_backorders_field() {
+        ?>
+        <p class="form-field bc_sr_backorders_locked_field">
+            <?php esc_html_e('Backorder settings are managed by Business Central. This field is disabled to prevent configuration conflicts.', 'bc-stock-reservation'); ?>
+        </p>
+        <script>
+            jQuery(function($) {
+                $('#_backorders').prop('disabled', true);
+            });
+        </script>
+        <?php
+    }
+
+    /**
+     * Runs before $product->save() persists the product-edit-screen
+     * submission. Overwrites whatever was submitted for _backorders
+     * (bypassed JS disable, direct POST, bulk edit, REST, etc.) back to
+     * its last-persisted value, since BC is now the sole authority.
+     */
+    public static function freeze_native_backorders_field($product) {
+        if (!$product instanceof WC_Product) {
+            return;
+        }
+        $frozen_value = get_post_meta($product->get_id(), '_backorders', true) ?: 'no';
+        $product->set_backorders($frozen_value);
     }
 
     public static function add_menu() {
@@ -99,7 +133,7 @@ class BC_SR_Admin {
 
                     <tr><th colspan="2"><h2><?php esc_html_e('Reservation Settings', 'bc-stock-reservation'); ?></h2></th></tr>
                     <?php self::select_row('bc_sr_enable_reservations', __('Enable Reservations', 'bc-stock-reservation')); ?>
-                    <?php self::select_row('bc_sr_enable_backorders', __('Enable Backorders', 'bc-stock-reservation')); ?>
+                    <?php self::select_row('bc_sr_enable_backorders', __('Enable Backorders', 'bc-stock-reservation'), __('Site-wide kill switch only. Whether backorders apply to a specific product is decided entirely by Business Central\'s per-item flag - this does not turn backorders on for any individual item.', 'bc-stock-reservation')); ?>
                     <?php self::text_row('bc_sr_website_location_code', __('Website Location Code', 'bc-stock-reservation')); ?>
                     <?php self::text_row('bc_sr_default_uom_code', __('Default UOM Code', 'bc-stock-reservation'), 'PCS'); ?>
                     <?php self::text_row('bc_sr_reservation_duration', __('Reservation Duration Minutes', 'bc-stock-reservation'), '15', 'number'); ?>
@@ -173,7 +207,7 @@ class BC_SR_Admin {
         <?php
     }
 
-    private static function select_row($option, $label) {
+    private static function select_row($option, $label, $description = '') {
         ?>
         <tr>
             <th><label for="<?php echo esc_attr($option); ?>"><?php echo esc_html($label); ?></label></th>
@@ -182,6 +216,9 @@ class BC_SR_Admin {
                     <option value="yes" <?php selected(get_option($option, 'yes'), 'yes'); ?>><?php esc_html_e('Yes', 'bc-stock-reservation'); ?></option>
                     <option value="no" <?php selected(get_option($option, 'yes'), 'no'); ?>><?php esc_html_e('No', 'bc-stock-reservation'); ?></option>
                 </select>
+                <?php if ($description) : ?>
+                    <p class="description"><?php echo esc_html($description); ?></p>
+                <?php endif; ?>
             </td>
         </tr>
         <?php

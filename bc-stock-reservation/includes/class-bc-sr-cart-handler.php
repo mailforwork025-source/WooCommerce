@@ -42,7 +42,7 @@ class BC_SR_Cart_Handler {
 
         $availability = get_transient($cache_key);
         if (false !== $availability) {
-            if ((float) $availability['available_qty'] < $quantity && get_option('bc_sr_enable_backorders', 'yes') !== 'yes') {
+            if ((float) $availability['available_qty'] < $quantity && !BC_SR_Reservation_Manager::backorders_allowed($availability)) {
                 wc_add_notice(__('This product is currently out of stock.', 'bc-stock-reservation'), 'error');
                 return false;
             }
@@ -98,14 +98,18 @@ class BC_SR_Cart_Handler {
             'variation_id' => $product->is_type('variation') ? $product->get_id() : 0,
         );
         $data = BC_SR_Reservation_Manager::get_availability_for_cart_item($cart_item);
-        if (!$data) {
+        if ($data === false) {
+            BC_SR_Reservation_Manager::log_availability_check_failure($cart_item);
+            return $availability;
+        }
+        if (!$data || !BC_SR_Reservation_Manager::reservations_allowed($data)) {
             return $availability;
         }
 
         if ((float) $data['available_qty'] > 0) {
             $availability['availability'] = 'instock';
             $availability['class'] = 'in-stock';
-        } elseif (get_option('bc_sr_enable_backorders', 'yes') === 'yes') {
+        } elseif (BC_SR_Reservation_Manager::backorders_allowed($data)) {
             $availability['availability'] = 'onbackorder';
             $availability['class'] = 'available-on-backorder';
         } else {
@@ -122,7 +126,11 @@ class BC_SR_Cart_Handler {
             'variation_id' => $product->is_type('variation') ? $product->get_id() : 0,
         );
         $data = BC_SR_Reservation_Manager::get_availability_for_cart_item($cart_item);
-        if (!$data) {
+        if ($data === false) {
+            BC_SR_Reservation_Manager::log_availability_check_failure($cart_item);
+            return $text;
+        }
+        if (!$data || !BC_SR_Reservation_Manager::reservations_allowed($data)) {
             return $text;
         }
 
@@ -130,7 +138,7 @@ class BC_SR_Cart_Handler {
             return sprintf(__('%s available', 'bc-stock-reservation'), number_format((float) $data['available_qty'], 0));
         }
 
-        return get_option('bc_sr_enable_backorders', 'yes') === 'yes'
+        return BC_SR_Reservation_Manager::backorders_allowed($data)
             ? __('Available on backorder', 'bc-stock-reservation')
             : __('Out of stock', 'bc-stock-reservation');
     }

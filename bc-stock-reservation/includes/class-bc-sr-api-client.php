@@ -73,30 +73,11 @@ class BC_SR_API_Client {
             return false;
         }
 
-        $is_guid = preg_match('/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i', $sales_order_id);
-        if (!$is_guid) {
-            $url = sprintf(
-                "https://api.businesscentral.dynamics.com/v2.0/%s/%s/api/v2.0/companies(%s)/salesOrders?\$filter=number eq '%s'",
-                rawurlencode($this->tenant_id),
-                rawurlencode($this->environment),
-                rawurlencode($company_id),
-                rawurlencode($sales_order_id)
-            );
-            $response = wp_remote_get($url, array(
-                'headers' => array(
-                    'Authorization'    => 'Bearer ' . $token,
-                    'Accept'           => 'application/json',
-                ),
-                'timeout' => $this->timeout,
-            ));
-            if (is_wp_error($response)) {
+        if (!self::is_guid($sales_order_id)) {
+            $sales_order_id = $this->get_sales_order_system_id($sales_order_id);
+            if (!$sales_order_id) {
                 return false;
             }
-            $body = json_decode(wp_remote_retrieve_body($response), true);
-            if (empty($body['value'][0]['id'])) {
-                return false;
-            }
-            $sales_order_id = $body['value'][0]['id'];
         }
 
         $url = sprintf(
@@ -127,6 +108,35 @@ class BC_SR_API_Client {
         }
 
         return $body['value'];
+    }
+
+    /**
+     * Resolves a BC Sales Order Number (e.g. "SO-MISC058") to its System ID
+     * (GUID). ConfirmSync and the salesOrderLines endpoint both require the
+     * System ID, not the number - integrations that only surface the order
+     * number (no separate System ID field) need this to bridge the gap.
+     * Returns the input unchanged if it's already a GUID; false on failure.
+     */
+    public function get_sales_order_system_id($sales_order_no) {
+        if (self::is_guid($sales_order_no)) {
+            return $sales_order_no;
+        }
+
+        $response = $this->call_action('GetSalesOrderSystemId', array(
+            'bcSalesOrderNo' => $sales_order_no,
+        ), 1);
+
+        // ORDER_NOT_FOUND means BC hasn't indexed this order yet (or the
+        // number is wrong) - not fatal, callers just retry on the next pass.
+        if (empty($response['success']) || ($response['errorCode'] ?? '') === 'ORDER_NOT_FOUND') {
+            return false;
+        }
+
+        return $response['bcSalesOrderSystemId'] ?? false;
+    }
+
+    private static function is_guid($value) {
+        return (bool) preg_match('/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i', (string) $value);
     }
 
     public function execute_outbox_operation($operation_type, $payload) {
@@ -191,6 +201,7 @@ class BC_SR_API_Client {
             ));
 
             $parsed = $this->parse_response($response, $action);
+            $parsed = $this->apply_bc_error_handling($parsed, $action, $payload);
             if (!empty($parsed['success'])) {
                 return $parsed;
             }
@@ -315,5 +326,59 @@ class BC_SR_API_Client {
         }
 
         return array('success' => true, 'retryable' => false, 'raw' => $raw);
+    }
+
+    /**
+     * Business Central reports domain errors as HTTP 200 with a flat
+     * {success:false, errorCode, message} body. Translate known codes into
+     * customer-safe messages and route the rest to the admin failure log
+     * instead of surfacing the raw BC message.
+     */
+    private function apply_bc_error_handling($parsed, $action, $payload) {
+        if (!empty($parsed['success']) || empty($parsed['errorCode'])) {
+            return $parsed;
+        }
+
+        $code = $parsed['errorCode'];
+        $bc_message = $parsed['message'] ?? '';
+        $generic_message = __('We could not process your request. Our team has been notified.', 'bc-stock-reservation');
+
+        switch ($code) {
+            case 'ITEM_NOT_FOUND':
+            case 'UOM_NOT_FOUND':
+                $parsed['message'] = __('This item is currently unavailable', 'bc-stock-reservation');
+                break;
+
+            case 'RESERVATION_NOT_FOUND':
+                BC_SR_Database::add_failure('bc_error_reservation_not_found', 'warning', $payload['reservationId'] ?? '', 0, $payload, $bc_message ?: $code);
+                $parsed['message'] = $generic_message;
+                break;
+
+            case 'STATE_TRANSITION_INVALID':
+                BC_SR_Database::add_failure('bc_error_state_transition', 'warning', $payload['reservationId'] ?? '', 0, $payload, $bc_message ?: $code);
+                $parsed['message'] = $generic_message;
+                break;
+
+            case 'IDEMPOTENCY_CONFLICT':
+                // Same idempotency key reused with a different payload - a client-side bug, not a transient failure.
+                BC_SR_Database::add_failure('bc_error_idempotency_conflict', 'critical', $payload['idempotencyKey'] ?? '', 0, $payload, 'Idempotency conflict for action ' . $action . ': ' . $bc_message);
+                $parsed['retryable'] = false;
+                $parsed['message'] = $generic_message;
+                break;
+
+            case 'IDEMPOTENCY_KEY_REQUIRED':
+                // Should never happen given current key generation - treat as a critical bug if it ever does.
+                BC_SR_Database::add_failure('bc_error_idempotency_key_required', 'critical', $payload['idempotencyKey'] ?? '', 0, $payload, 'Business Central rejected action ' . $action . ' for missing idempotency key: ' . $bc_message);
+                $parsed['message'] = $generic_message;
+                break;
+
+            case 'LOCATION_REQUIRED':
+                // Indicates a location-mapping configuration problem, not a customer-facing stock issue.
+                BC_SR_Database::add_failure('bc_error_location_required', 'critical', $payload['locationCode'] ?? '', 0, $payload, 'Business Central rejected action ' . $action . ' for missing location code: ' . $bc_message);
+                $parsed['message'] = $generic_message;
+                break;
+        }
+
+        return $parsed;
     }
 }

@@ -49,9 +49,24 @@ class BC_SR_Sync_Adapter {
         }
 
         // Detect successful BC Sales Order creation
-        // Try to read standard BC sales order ID or No. meta keys
+        // Try to read standard BC sales order ID or No. meta keys, falling
+        // back to the nwt_woo_bc_orderno field written by the order-sync
+        // integration (order number only - no System ID field exists there).
         $bc_sales_order_id = $order->get_meta('_bc_sales_order_id', true) ?: $order->get_meta('_bc_sales_order_system_id', true);
-        $bc_sales_order_no = $order->get_meta('_bc_sales_order_no', true) ?: $order->get_meta('_bc_sales_order_number', true);
+        $bc_sales_order_no = $order->get_meta('_bc_sales_order_no', true) ?: $order->get_meta('_bc_sales_order_number', true) ?: $order->get_meta('nwt_woo_bc_orderno', true);
+
+        // nwt_woo_bc_orderno only gives us the order number; ConfirmSync
+        // needs the System ID (GUID). Resolve it from BC once, then cache
+        // it back onto the order so future saves skip the lookup.
+        if ($bc_sales_order_no && !$bc_sales_order_id) {
+            self::$is_processing = true;
+            $bc_sales_order_id = (new BC_SR_API_Client())->get_sales_order_system_id($bc_sales_order_no);
+            if ($bc_sales_order_id) {
+                $order->update_meta_data('_bc_sales_order_system_id', $bc_sales_order_id);
+                $order->save();
+            }
+            self::$is_processing = false;
+        }
 
         if ($bc_sales_order_id && $bc_sales_order_no) {
             self::$is_processing = true;
