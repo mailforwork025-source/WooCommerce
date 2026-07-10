@@ -8,6 +8,7 @@ defined('ABSPATH') || exit;
 class BC_SR_Reservation_Manager {
 
     private static $api;
+    private static $last_availability_error = array();
 
     private static function api() {
         if (!self::$api) {
@@ -36,6 +37,13 @@ class BC_SR_Reservation_Manager {
             return array('success' => true, 'skipped' => true);
         }
 
+        // BC's baseUomCode from the availability response is the item's real
+        // base unit of measure - authoritative over the mapping's UOM, which
+        // falls back to a global default (PCS) and causes UOM_NOT_FOUND.
+        $uom_code = !empty($availability['base_uom_code'])
+            ? $availability['base_uom_code']
+            : $mapping['uom_code'];
+
         $session_id = BC_SR_Session::get_session_id();
         $correlation_id = self::correlation_id();
         $payload = array(
@@ -48,13 +56,20 @@ class BC_SR_Reservation_Manager {
             'itemNo' => $mapping['item_no'],
             'variantCode' => $mapping['variant_code'],
             'locationCode' => $mapping['location_code'],
-            'uomCode' => $mapping['uom_code'],
+            'uomCode' => $uom_code,
             'quantity' => (float) $quantity,
         );
 
         $response = self::api()->reserve($payload);
         if (empty($response['success'])) {
-            BC_SR_Database::add_failure('reserve', !empty($response['retryable']) ? 'warning' : 'critical', $cart_item_key, 0, $payload, $response['message'] ?? 'Reserve failed.');
+            BC_SR_Database::add_failure(
+                'reserve',
+                !empty($response['retryable']) ? 'warning' : 'critical',
+                $mapping['item_no'],
+                0,
+                array_merge($payload, array('bc_response' => $response)),
+                self::describe_bc_error($response, 'Reserve failed')
+            );
             return array('success' => false, 'message' => $response['message'] ?? __('Unable to reserve stock.', 'bc-stock-reservation'));
         }
 
@@ -77,7 +92,7 @@ class BC_SR_Reservation_Manager {
             'bc_item_no' => $mapping['item_no'],
             'bc_variant_code' => $mapping['variant_code'],
             'bc_location_code' => $mapping['location_code'],
-            'bc_uom_code' => $mapping['uom_code'],
+            'bc_uom_code' => $uom_code,
             'quantity' => (float) $quantity,
             'reserved_qty_base' => (float) ($response['reservedQtyBase'] ?? 0),
             'backorder_qty_base' => (float) ($response['backorderQtyBase'] ?? 0),
@@ -227,6 +242,7 @@ class BC_SR_Reservation_Manager {
         ));
 
         if (empty($response['success'])) {
+            self::$last_availability_error = $response;
             return false;
         }
 
@@ -238,6 +254,7 @@ class BC_SR_Reservation_Manager {
             'backordered_qty' => (float) ($response['backorderQtyBase'] ?? 0),
             'backorder_enabled' => !empty($response['backorderEnabled']),
             'reservation_enabled' => !empty($response['reservationEnabled']),
+            'base_uom_code' => isset($response['baseUomCode']) ? sanitize_text_field($response['baseUomCode']) : '',
         );
 
         set_transient($cache_key, $result, 60);
@@ -281,14 +298,47 @@ class BC_SR_Reservation_Manager {
      */
     public static function log_availability_check_failure($cart_item) {
         $mapping = self::get_bc_mapping($cart_item);
+        $error_detail = self::$last_availability_error;
+        self::$last_availability_error = array();
+
         BC_SR_Database::add_failure(
             'bc_availability_check_failed',
             'critical',
             $mapping['item_no'] ?? '',
             0,
-            $mapping,
-            'GetAvailability failed or was unreachable while checking reservation/backorder eligibility.'
+            array_merge($mapping, array('bc_response' => $error_detail)),
+            self::describe_bc_error($error_detail, 'GetAvailability failed or was unreachable while checking reservation/backorder eligibility')
         );
+    }
+
+    /**
+     * Turns a raw failed BC API response (GetAvailability, Reserve, or any
+     * other action) into a one-line diagnostic string for the failures
+     * table's "Last Error" column - distinguishes timeout vs a real HTTP
+     * error vs a malformed body vs an explicit BC error code/message,
+     * instead of a generic placeholder.
+     */
+    private static function describe_bc_error($error, $fallback_message) {
+        if (empty($error)) {
+            return $fallback_message . ' (no error detail captured).';
+        }
+
+        $parts = array('errorCode=' . ($error['errorCode'] ?? 'UNKNOWN'));
+        if (isset($error['statusCode'])) {
+            $parts[] = 'httpStatus=' . $error['statusCode'];
+        }
+        if (!empty($error['isTimeout'])) {
+            $parts[] = 'timeout=true';
+        }
+        if (!empty($error['wpErrorCode'])) {
+            $parts[] = 'wpErrorCode=' . $error['wpErrorCode'];
+        }
+        $parts[] = 'message=' . ($error['bcRawMessage'] ?? $error['message'] ?? '(none)');
+        if (isset($error['rawBody'])) {
+            $parts[] = 'rawBody=' . $error['rawBody'];
+        }
+
+        return $fallback_message . ': ' . implode(' | ', $parts);
     }
 
     public static function process_outbox() {

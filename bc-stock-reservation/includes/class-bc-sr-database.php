@@ -395,6 +395,13 @@ class BC_SR_Database {
 
     public static function add_failure($type, $severity, $related_id, $woo_order_id, $payload, $error) {
         global $wpdb;
+
+        $dedup_key = 'bc_sr_failure_dedup_' . md5($type . '|' . $related_id);
+        if (get_transient($dedup_key)) {
+            return;
+        }
+        set_transient($dedup_key, 1, 5 * MINUTE_IN_SECONDS);
+
         $now = current_time('mysql');
         $wpdb->insert(self::table(self::FAILURES_TABLE), array(
             'failure_type' => $type,

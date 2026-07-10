@@ -175,6 +175,12 @@ class BC_SR_API_Client {
 
         $correlation_id = $payload['CorrelationId'] ?? $payload['correlationId'] ?? wp_generate_uuid4();
         $url = $this->get_action_url($action);
+
+        // TEMPORARY DEBUG - remove once the GetAvailability 404 is diagnosed.
+        if (defined('WP_DEBUG') && WP_DEBUG) {
+            error_log(sprintf('[BC_SR DEBUG] call_action(%s) URL: %s', $action, $url));
+        }
+
         $last_error = null;
 
         for ($attempt = 1; $attempt <= $max_attempts; $attempt++) {
@@ -223,17 +229,17 @@ class BC_SR_API_Client {
     }
 
     private function get_action_url($action) {
-        $company_segment = $this->company_name
-            ? "Company('" . rawurlencode($this->company_name) . "')"
-            : 'Company(' . rawurlencode($this->company_id) . ')';
+        $company_param = $this->company_name
+            ? $this->company_name
+            : $this->company_id;
 
         return sprintf(
-            'https://api.businesscentral.dynamics.com/v2.0/%s/%s/ODataV4/%s/%s_%s',
+            'https://api.businesscentral.dynamics.com/v2.0/%s/%s/ODataV4/%s_%s?company=%s',
             rawurlencode($this->tenant_id),
             rawurlencode($this->environment),
-            $company_segment,
             rawurlencode($this->service_name),
-            rawurlencode($action)
+            rawurlencode($action),
+            rawurlencode($company_param)
         );
     }
 
@@ -283,24 +289,28 @@ class BC_SR_API_Client {
 
     private function parse_response($response, $action) {
         if (is_wp_error($response)) {
+            $wp_error_message = $response->get_error_message();
             return array(
                 'success' => false,
                 'retryable' => true,
                 'errorCode' => 'NETWORK_FAILURE',
-                'message' => $response->get_error_message(),
+                'message' => $wp_error_message,
+                'wpErrorCode' => $response->get_error_code(),
+                'isTimeout' => (stripos($wp_error_message, 'timed out') !== false || stripos($wp_error_message, 'timeout') !== false),
             );
         }
 
         $status = wp_remote_retrieve_response_code($response);
         $raw = wp_remote_retrieve_body($response);
         $data = json_decode($raw, true);
+        $raw_excerpt = $raw !== '' ? substr($raw, 0, 500) : '(empty response body)';
 
         if ($status === 401 || $status === 403) {
-            return array('success' => false, 'retryable' => true, 'errorCode' => 'AUTH_FAILED', 'message' => 'Business Central authentication failed.');
+            return array('success' => false, 'retryable' => true, 'errorCode' => 'AUTH_FAILED', 'message' => 'Business Central authentication failed.', 'statusCode' => $status, 'rawBody' => $raw_excerpt);
         }
 
         if ($status === 429 || $status >= 500) {
-            return array('success' => false, 'retryable' => true, 'errorCode' => 'BC_RETRYABLE_' . $status, 'message' => 'Business Central returned a retryable error.');
+            return array('success' => false, 'retryable' => true, 'errorCode' => 'BC_RETRYABLE_' . $status, 'message' => 'Business Central returned a retryable error.', 'statusCode' => $status, 'rawBody' => $raw_excerpt);
         }
 
         if ($status >= 400) {
@@ -310,6 +320,7 @@ class BC_SR_API_Client {
                 'errorCode' => $data['error']['code'] ?? 'BC_ERROR_' . $status,
                 'message' => $data['error']['message'] ?? 'Business Central request failed.',
                 'statusCode' => $status,
+                'rawBody' => $raw_excerpt,
             );
         }
 
@@ -341,6 +352,7 @@ class BC_SR_API_Client {
 
         $code = $parsed['errorCode'];
         $bc_message = $parsed['message'] ?? '';
+        $parsed['bcRawMessage'] = $bc_message;
         $generic_message = __('We could not process your request. Our team has been notified.', 'bc-stock-reservation');
 
         switch ($code) {
