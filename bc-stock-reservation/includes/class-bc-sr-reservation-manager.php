@@ -145,8 +145,14 @@ class BC_SR_Reservation_Manager {
             return false;
         }
 
-        $session_id = BC_SR_Session::get_session_id();
-        $reservations = BC_SR_Database::get_active_by_session($session_id);
+        $reservations = self::get_reservations_from_order_items($order);
+        if (empty($reservations)) {
+            // Fallback for orders with no line-item reservation meta at all
+            // (manually created orders, or checkouts that predate this fix).
+            $session_id = BC_SR_Session::get_session_id();
+            $reservations = BC_SR_Database::get_active_by_session($session_id);
+        }
+
         $ok = true;
 
         foreach ($reservations as $reservation) {
@@ -173,6 +179,35 @@ class BC_SR_Reservation_Manager {
         }
 
         return $ok;
+    }
+
+    /**
+     * Looks up reservations via the order's own line-item meta
+     * (_bc_sr_reservation_id, set by add_reservation_meta() during
+     * checkout) instead of the session-based lookup, which can miss if
+     * the session resolved differently between reserve-time and
+     * checkout-completion (e.g. Blocks/Store API checkout, guest-to-login
+     * transitions). Returns rows in the same shape as
+     * get_active_by_session(), so the calling loop needs no changes.
+     */
+    private static function get_reservations_from_order_items($order) {
+        $bc_reservation_ids = array();
+        foreach ($order->get_items() as $item) {
+            $bc_reservation_id = $item->get_meta('_bc_sr_reservation_id', true);
+            if ($bc_reservation_id) {
+                $bc_reservation_ids[$bc_reservation_id] = true;
+            }
+        }
+
+        $reservations = array();
+        foreach (array_keys($bc_reservation_ids) as $bc_reservation_id) {
+            $reservation = BC_SR_Database::get_reservation_by_bc_id($bc_reservation_id);
+            if ($reservation) {
+                $reservations[] = $reservation;
+            }
+        }
+
+        return $reservations;
     }
 
     public static function mark_manual_review_for_order($order_id, $reason) {
@@ -257,9 +292,70 @@ class BC_SR_Reservation_Manager {
             'base_uom_code' => isset($response['baseUomCode']) ? sanitize_text_field($response['baseUomCode']) : '',
         );
 
+        self::sync_native_backorder_flag($cart_item, $result);
+
         set_transient($cache_key, $result, 60);
 
         return $result;
+    }
+
+    /**
+     * Keeps WooCommerce's native _backorders and _stock_status fields in
+     * sync with BC's per-item authority. Core's own Add to Cart gating and
+     * "out of stock" banner read these two fields directly and have no
+     * concept of reservationEnabled/backorderEnabled - and $product->save()
+     * does NOT recompute _stock_status from _backorders on its own (verified
+     * against WC core: set_backorders() is a bare prop setter, and
+     * WC_Product_Data_Store_CPT::update() just persists whatever
+     * stock_status is already set on the object). So both must be set
+     * explicitly here. This is the ONE legitimate writer of _backorders -
+     * freeze_native_backorders_field() (admin.php) protects it from manual
+     * admin edits without conflicting with this call, since that hook only
+     * fires during the wp-admin product-edit save flow, never from this
+     * frontend-triggered path.
+     */
+    private static function sync_native_backorder_flag($cart_item, $availability_data) {
+        $product_id = is_array($cart_item)
+            ? (intval($cart_item['variation_id'] ?? 0) ?: intval($cart_item['product_id'] ?? 0))
+            : intval($cart_item);
+
+        if (!$product_id) {
+            return;
+        }
+
+        $product = wc_get_product($product_id);
+        if (!$product) {
+            return;
+        }
+
+        $desired_backorders = (self::reservations_allowed($availability_data) && self::backorders_allowed($availability_data))
+            ? 'notify'
+            : 'no';
+
+        // Real stock on hand always means "instock" regardless of the
+        // backorder decision - only fall through to backorder/outofstock
+        // once native stock is actually depleted.
+        $stock_quantity = $product->get_stock_quantity();
+        $has_real_stock = $stock_quantity !== null && $stock_quantity > 0;
+        $desired_stock_status = $has_real_stock
+            ? 'instock'
+            : ($desired_backorders === 'no' ? 'outofstock' : 'onbackorder');
+
+        $needs_save = false;
+
+        if ($product->get_backorders('edit') !== $desired_backorders) {
+            $product->set_backorders($desired_backorders);
+            $needs_save = true;
+        }
+
+        if ($product->get_stock_status('edit') !== $desired_stock_status) {
+            $product->set_stock_status($desired_stock_status);
+            $needs_save = true;
+        }
+
+        if ($needs_save) {
+            $product->save();
+        }
     }
 
     /**
