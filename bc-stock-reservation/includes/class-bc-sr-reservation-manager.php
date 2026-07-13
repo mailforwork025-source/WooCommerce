@@ -83,7 +83,20 @@ class BC_SR_Reservation_Manager {
             'correlation_id' => $correlation_id,
         ));
 
-        BC_SR_Database::upsert_reservation_line(array(
+        if ($reservation_id === false) {
+            global $wpdb;
+            BC_SR_Database::add_failure(
+                'reserve_db_write',
+                'critical',
+                $response['reservationId'] ?? $mapping['item_no'],
+                0,
+                array_merge($payload, array('bc_response' => $response)),
+                'Failed to persist reservation: ' . $wpdb->last_error
+            );
+            return array('success' => false, 'message' => __('Unable to save the reservation, please try again.', 'bc-stock-reservation'));
+        }
+
+        $line_id = BC_SR_Database::upsert_reservation_line(array(
             'reservation_id' => $reservation_id,
             'bc_reservation_line_id' => sanitize_text_field($response['reservationLineId'] ?? ''),
             'cart_item_key' => $cart_item_key,
@@ -99,6 +112,19 @@ class BC_SR_Reservation_Manager {
             'status' => 'reserved',
             'expires_at' => self::parse_datetime($response['expiresAt'] ?? ''),
         ));
+
+        if ($line_id === false) {
+            global $wpdb;
+            BC_SR_Database::add_failure(
+                'reserve_db_write',
+                'critical',
+                $response['reservationId'] ?? $mapping['item_no'],
+                0,
+                array_merge($payload, array('bc_response' => $response)),
+                'Failed to persist reservation line: ' . $wpdb->last_error
+            );
+            return array('success' => false, 'message' => __('Unable to save the reservation, please try again.', 'bc-stock-reservation'));
+        }
 
         BC_SR_Database::add_audit('reservation', $response['reservationId'] ?? '', 'reserve', '', 'reserved', 'Cart item reserved.', $correlation_id);
 

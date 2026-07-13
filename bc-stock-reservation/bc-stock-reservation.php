@@ -55,6 +55,7 @@ final class BC_Stock_Reservation {
         register_activation_hook(__FILE__, array('BC_SR_Database', 'activate'));
         register_deactivation_hook(__FILE__, array('BC_SR_Database', 'deactivate'));
 
+        add_action('admin_init', array('BC_SR_Database', 'maybe_upgrade'));
         add_action('before_woocommerce_init', array($this, 'declare_wc_compatibility'));
         add_action('plugins_loaded', array($this, 'on_plugins_loaded'));
         add_action('init', array('BC_SR_Session', 'init'));
