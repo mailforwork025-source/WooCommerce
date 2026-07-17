@@ -3,7 +3,7 @@
  * Plugin Name: BC Stock Reservation
  * Plugin URI: https://example.com/bc-stock-reservation
  * Description: Stock hold and cart reservation for WooCommerce with Microsoft Dynamics 365 Business Central integration. Works alongside existing BC sync without modifying it.
- * Version: 1.0.0
+ * Version: 1.0.2
  * Author: Bornov Engineering
  * Author URI: https://example.com
  * Requires at least: 6.0
@@ -12,11 +12,27 @@
  * WC tested up to: 9.0
  * License: GPL v2 or later
  * Text Domain: bc-stock-reservation
+ *
+ * == Changelog ==
+ *
+ * = 1.0.2 - 2026-07-16 =
+ * * Fix: prevents a permanently-failing reservation from retrying
+ *   forever - after 24 hours it's flagged once for manual review
+ *   instead of generating repeated log entries indefinitely.
+ *
+ * = 1.0.1 - 2026-07-16 =
+ * * Fix: reservation expiry timestamps were being compared using
+ *   site-local time instead of UTC, causing valid reservations to
+ *   be incorrectly released moments after creation, blocking orders
+ *   from completing their automatic stock confirmation.
+ *
+ * = 1.0.0 =
+ * * Initial release.
  */
 
 defined('ABSPATH') || exit;
 
-define('BC_SR_VERSION', '1.0.0');
+define('BC_SR_VERSION', '1.0.2');
 define('BC_SR_PLUGIN_FILE', __FILE__);
 define('BC_SR_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('BC_SR_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -55,6 +71,7 @@ final class BC_Stock_Reservation {
         register_activation_hook(__FILE__, array('BC_SR_Database', 'activate'));
         register_deactivation_hook(__FILE__, array('BC_SR_Database', 'deactivate'));
 
+        add_action('admin_init', array('BC_SR_Database', 'maybe_upgrade'));
         add_action('before_woocommerce_init', array($this, 'declare_wc_compatibility'));
         add_action('plugins_loaded', array($this, 'on_plugins_loaded'));
         add_action('init', array('BC_SR_Session', 'init'));

@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 class BC_SR_Database {
 
-    const SCHEMA_VERSION = '2.0.0';
+    const SCHEMA_VERSION = '2.1.0';
     const RESERVATIONS_TABLE = 'bc_sr_reservations';
     const LINES_TABLE        = 'bc_sr_reservation_lines';
     const OUTBOX_TABLE       = 'bc_sr_outbox';
@@ -24,6 +24,7 @@ class BC_SR_Database {
     public static function deactivate() {
         wp_clear_scheduled_hook('bc_sr_process_outbox');
         wp_clear_scheduled_hook('bc_sr_release_expired_reservations');
+        wp_clear_scheduled_hook('bc_sr_confirm_sync_check');
     }
 
     public static function create_tables() {
@@ -34,13 +35,13 @@ class BC_SR_Database {
 
         dbDelta("CREATE TABLE " . self::table(self::RESERVATIONS_TABLE) . " (
             id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
-            bc_reservation_id char(36) NOT NULL DEFAULT '',
+            bc_reservation_id varchar(50) NOT NULL DEFAULT '',
             session_id varchar(100) NOT NULL DEFAULT '',
             customer_id varchar(100) NOT NULL DEFAULT '',
             cart_hash varchar(100) NOT NULL DEFAULT '',
             woo_order_id bigint(20) unsigned NOT NULL DEFAULT 0,
             woo_order_no varchar(50) NOT NULL DEFAULT '',
-            bc_sales_order_system_id char(36) NOT NULL DEFAULT '',
+            bc_sales_order_system_id varchar(50) NOT NULL DEFAULT '',
             bc_sales_order_no varchar(50) NOT NULL DEFAULT '',
             status varchar(30) NOT NULL DEFAULT 'reserved',
             expires_at datetime NULL,
@@ -58,7 +59,7 @@ class BC_SR_Database {
         dbDelta("CREATE TABLE " . self::table(self::LINES_TABLE) . " (
             id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
             reservation_id bigint(20) unsigned NOT NULL DEFAULT 0,
-            bc_reservation_line_id char(36) NOT NULL DEFAULT '',
+            bc_reservation_line_id varchar(50) NOT NULL DEFAULT '',
             cart_item_key varchar(100) NOT NULL DEFAULT '',
             woo_order_line_id bigint(20) unsigned NOT NULL DEFAULT 0,
             product_id bigint(20) unsigned NOT NULL DEFAULT 0,
@@ -104,10 +105,10 @@ class BC_SR_Database {
             id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
             woo_order_id bigint(20) unsigned NOT NULL DEFAULT 0,
             woo_order_line_id bigint(20) unsigned NOT NULL DEFAULT 0,
-            bc_reservation_id char(36) NOT NULL DEFAULT '',
-            bc_sales_order_system_id char(36) NOT NULL DEFAULT '',
+            bc_reservation_id varchar(50) NOT NULL DEFAULT '',
+            bc_sales_order_system_id varchar(50) NOT NULL DEFAULT '',
             bc_sales_order_no varchar(50) NOT NULL DEFAULT '',
-            bc_sales_line_system_id char(36) NOT NULL DEFAULT '',
+            bc_sales_line_system_id varchar(50) NOT NULL DEFAULT '',
             status varchar(30) NOT NULL DEFAULT 'pending',
             created_at datetime NOT NULL,
             updated_at datetime NOT NULL,
@@ -166,12 +167,36 @@ class BC_SR_Database {
         ));
     }
 
+    /**
+     * Re-runs dbDelta() against the current schema when the installed
+     * version (tracked in bc_sr_schema) is behind SCHEMA_VERSION, so
+     * column changes like the GUID width fix reach existing installs.
+     */
+    public static function maybe_upgrade() {
+        if (self::get_installed_version() === self::SCHEMA_VERSION) {
+            return;
+        }
+        self::create_tables();
+    }
+
+    public static function get_installed_version() {
+        global $wpdb;
+        $table = self::table(self::SCHEMA_TABLE);
+        $was_suppressed = $wpdb->suppress_errors(true);
+        $version = $wpdb->get_var("SELECT version FROM {$table} ORDER BY installed_at DESC LIMIT 1");
+        $wpdb->suppress_errors($was_suppressed);
+        return $version ?: null;
+    }
+
     public static function schedule_cron() {
         if (!wp_next_scheduled('bc_sr_process_outbox')) {
             wp_schedule_event(time() + 60, 'every_minute', 'bc_sr_process_outbox');
         }
         if (!wp_next_scheduled('bc_sr_release_expired_reservations')) {
             wp_schedule_event(time() + 120, 'every_five_minutes', 'bc_sr_release_expired_reservations');
+        }
+        if (!wp_next_scheduled('bc_sr_confirm_sync_check')) {
+            wp_schedule_event(time() + 180, 'every_five_minutes', 'bc_sr_confirm_sync_check');
         }
     }
 
@@ -180,6 +205,10 @@ class BC_SR_Database {
         return $wpdb->prefix . $table;
     }
 
+    /**
+     * @return int|false Row id on success, false if the insert/update failed
+     *                    (check $wpdb->last_error for the reason).
+     */
     public static function upsert_reservation($data) {
         global $wpdb;
         $table = self::table(self::RESERVATIONS_TABLE);
@@ -200,13 +229,23 @@ class BC_SR_Database {
         if ($existing) {
             $data['updated_at'] = $now;
             unset($data['created_at']);
-            $wpdb->update($table, $data, array('id' => $existing->id));
+            $result = $wpdb->update($table, $data, array('id' => $existing->id));
+            if ($result === false) {
+                return false;
+            }
             return intval($existing->id);
         }
-        $wpdb->insert($table, $data);
+        $result = $wpdb->insert($table, $data);
+        if ($result === false) {
+            return false;
+        }
         return intval($wpdb->insert_id);
     }
 
+    /**
+     * @return int|false Row id on success, false if the insert/update failed
+     *                    (check $wpdb->last_error for the reason).
+     */
     public static function upsert_reservation_line($data) {
         global $wpdb;
         $table = self::table(self::LINES_TABLE);
@@ -228,10 +267,16 @@ class BC_SR_Database {
         if ($existing) {
             $data['updated_at'] = $now;
             unset($data['created_at']);
-            $wpdb->update($table, $data, array('id' => $existing->id));
+            $result = $wpdb->update($table, $data, array('id' => $existing->id));
+            if ($result === false) {
+                return false;
+            }
             return intval($existing->id);
         }
-        $wpdb->insert($table, $data);
+        $result = $wpdb->insert($table, $data);
+        if ($result === false) {
+            return false;
+        }
         return intval($wpdb->insert_id);
     }
 
@@ -256,9 +301,11 @@ class BC_SR_Database {
 
     public static function get_expired_reserved($limit = 100) {
         global $wpdb;
+        // expires_at is stored as UTC (see BC_SR_Reservation_Manager::parse_datetime),
+        // so the comparison must use UTC "now" too, not current_time('mysql') (site-local).
         return $wpdb->get_results($wpdb->prepare(
             "SELECT * FROM " . self::table(self::RESERVATIONS_TABLE) . " WHERE status = 'reserved' AND expires_at IS NOT NULL AND expires_at <= %s ORDER BY expires_at ASC LIMIT %d",
-            current_time('mysql'),
+            gmdate('Y-m-d H:i:s'),
             intval($limit)
         ));
     }

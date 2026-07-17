@@ -65,6 +65,30 @@ class BC_SR_Admin {
             'bc-stock-reservation-recovery',
             array(__CLASS__, 'render_recovery_page')
         );
+
+        add_submenu_page(
+            'woocommerce',
+            __('BC Debug Trace', 'bc-stock-reservation'),
+            __('BC Debug Trace', 'bc-stock-reservation'),
+            'manage_woocommerce',
+            'bc-stock-reservation-debug',
+            array(__CLASS__, 'render_debug_trace_page')
+        );
+    }
+
+    /**
+     * Temporary diagnostic sink for the checkout -> convert_to_pending_order
+     * flow, viewable from wp-admin without SFTP/SSH. Capped to the most
+     * recent 200 lines so the option doesn't grow unbounded.
+     */
+    public static function trace($line) {
+        $existing = get_option('bc_sr_debug_trace', '');
+        $lines = explode("\n", trim($existing));
+        $lines[] = '[' . current_time('mysql') . '] ' . $line;
+        if (count($lines) > 200) {
+            $lines = array_slice($lines, -200);
+        }
+        update_option('bc_sr_debug_trace', implode("\n", $lines), false);
     }
 
     public static function register_settings() {
@@ -194,6 +218,24 @@ class BC_SR_Admin {
                 <?php endif; ?>
                 </tbody>
             </table>
+        </div>
+        <?php
+    }
+
+    public static function render_debug_trace_page() {
+        if (!empty($_POST['bc_sr_clear_trace']) && check_admin_referer('bc_sr_clear_trace')) {
+            delete_option('bc_sr_debug_trace');
+        }
+        ?>
+        <div class="wrap">
+            <h1><?php esc_html_e('BC Debug Trace', 'bc-stock-reservation'); ?></h1>
+            <p><?php esc_html_e('Temporary diagnostic log for the checkout order-processed to convert_to_pending_order flow. Place a test order, then refresh this page.', 'bc-stock-reservation'); ?></p>
+            <form method="post">
+                <?php wp_nonce_field('bc_sr_clear_trace'); ?>
+                <input type="hidden" name="bc_sr_clear_trace" value="1" />
+                <?php submit_button(__('Clear Trace', 'bc-stock-reservation'), 'secondary', 'submit', false); ?>
+            </form>
+            <pre style="background:#fff;padding:1em;border:1px solid #ccd0d4;max-height:600px;overflow:auto;"><?php echo esc_html(get_option('bc_sr_debug_trace', __('(empty)', 'bc-stock-reservation'))); ?></pre>
         </div>
         <?php
     }

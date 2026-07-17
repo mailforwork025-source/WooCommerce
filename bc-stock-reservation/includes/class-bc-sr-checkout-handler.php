@@ -15,11 +15,14 @@ class BC_SR_Checkout_Handler {
     }
 
     public static function on_order_processed($order_id, $posted_data, $order) {
+        error_log(sprintf('[BC_SR HOOK-FIRED] woocommerce_checkout_order_processed order_id=%d', $order_id));
+        BC_SR_Admin::trace(sprintf('woocommerce_checkout_order_processed fired order_id=%d', $order_id));
         BC_SR_Reservation_Manager::convert_to_pending_order($order_id);
     }
 
     public static function on_store_api_order_processed($order) {
         if ($order instanceof WC_Order) {
+            BC_SR_Admin::trace(sprintf('woocommerce_store_api_checkout_order_processed fired order_id=%d', $order->get_id()));
             BC_SR_Reservation_Manager::convert_to_pending_order($order->get_id());
         }
     }

@@ -83,7 +83,20 @@ class BC_SR_Reservation_Manager {
             'correlation_id' => $correlation_id,
         ));
 
-        BC_SR_Database::upsert_reservation_line(array(
+        if ($reservation_id === false) {
+            global $wpdb;
+            BC_SR_Database::add_failure(
+                'reserve_db_write',
+                'critical',
+                $response['reservationId'] ?? $mapping['item_no'],
+                0,
+                array_merge($payload, array('bc_response' => $response)),
+                'Failed to persist reservation: ' . $wpdb->last_error
+            );
+            return array('success' => false, 'message' => __('Unable to save the reservation, please try again.', 'bc-stock-reservation'));
+        }
+
+        $line_id = BC_SR_Database::upsert_reservation_line(array(
             'reservation_id' => $reservation_id,
             'bc_reservation_line_id' => sanitize_text_field($response['reservationLineId'] ?? ''),
             'cart_item_key' => $cart_item_key,
@@ -99,6 +112,19 @@ class BC_SR_Reservation_Manager {
             'status' => 'reserved',
             'expires_at' => self::parse_datetime($response['expiresAt'] ?? ''),
         ));
+
+        if ($line_id === false) {
+            global $wpdb;
+            BC_SR_Database::add_failure(
+                'reserve_db_write',
+                'critical',
+                $response['reservationId'] ?? $mapping['item_no'],
+                0,
+                array_merge($payload, array('bc_response' => $response)),
+                'Failed to persist reservation line: ' . $wpdb->last_error
+            );
+            return array('success' => false, 'message' => __('Unable to save the reservation, please try again.', 'bc-stock-reservation'));
+        }
 
         BC_SR_Database::add_audit('reservation', $response['reservationId'] ?? '', 'reserve', '', 'reserved', 'Cart item reserved.', $correlation_id);
 
@@ -140,17 +166,22 @@ class BC_SR_Reservation_Manager {
     }
 
     public static function convert_to_pending_order($order_id) {
+        BC_SR_Admin::trace(sprintf('convert_to_pending_order start order_id=%d', $order_id));
+
         $order = wc_get_order($order_id);
         if (!$order) {
+            BC_SR_Admin::trace(sprintf('convert_to_pending_order abort order_id=%d: wc_get_order() returned false', $order_id));
             return false;
         }
 
         $reservations = self::get_reservations_from_order_items($order);
+        BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d line-item reservations found=%d', $order_id, count($reservations)));
         if (empty($reservations)) {
             // Fallback for orders with no line-item reservation meta at all
             // (manually created orders, or checkouts that predate this fix).
             $session_id = BC_SR_Session::get_session_id();
             $reservations = BC_SR_Database::get_active_by_session($session_id);
+            BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d fallback session_id=%s reservations found=%d', $order_id, $session_id, count($reservations)));
         }
 
         $ok = true;
@@ -170,13 +201,17 @@ class BC_SR_Reservation_Manager {
                 BC_SR_Database::update_reservation_status($reservation->id, 'pendingOrder');
                 self::persist_order_line_links($reservation, $order);
                 BC_SR_Database::add_audit('reservation', $reservation->bc_reservation_id, 'convert', 'reserved', 'pendingOrder', 'Woo order created.', $payload['correlationId']);
+                BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d reservation=%s SUCCESS', $order_id, $reservation->bc_reservation_id));
             } else {
                 $ok = false;
                 BC_SR_Database::enqueue_outbox('convert', $payload['idempotencyKey'], $payload, $payload['correlationId']);
                 BC_SR_Database::add_failure('convert', 'critical', $reservation->bc_reservation_id, $order_id, $payload, $response['message'] ?? 'Convert failed.');
                 BC_SR_Database::update_reservation_status($reservation->id, 'manualReview', $response['message'] ?? 'Convert failed.');
+                BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d reservation=%s FAILED message=%s', $order_id, $reservation->bc_reservation_id, $response['message'] ?? 'unknown'));
             }
         }
+
+        BC_SR_Admin::trace(sprintf('convert_to_pending_order end order_id=%d ok=%s', $order_id, $ok ? 'true' : 'false'));
 
         return $ok;
     }
@@ -190,7 +225,7 @@ class BC_SR_Reservation_Manager {
      * transitions). Returns rows in the same shape as
      * get_active_by_session(), so the calling loop needs no changes.
      */
-    private static function get_reservations_from_order_items($order) {
+    public static function get_reservations_from_order_items($order) {
         $bc_reservation_ids = array();
         foreach ($order->get_items() as $item) {
             $bc_reservation_id = $item->get_meta('_bc_sr_reservation_id', true);
@@ -242,11 +277,41 @@ class BC_SR_Reservation_Manager {
                 BC_SR_Database::update_reservation_status($reservation->id, 'confirmed');
                 self::create_backorders_for_confirmed_order($reservation, $order_id, $bc_sales_order_system_id, $bc_sales_order_no, $lines);
             } else {
+                $message = $response['message'] ?? 'Confirm sync failed.';
+                $is_manual_review = self::is_manual_review_response($response);
+
                 BC_SR_Database::enqueue_outbox('confirm_sync', $payload['idempotencyKey'], $payload, $payload['correlationId']);
-                BC_SR_Database::add_failure('confirm_sync', 'critical', $reservation->bc_reservation_id, $order_id, $payload, $response['message'] ?? 'Confirm sync failed.');
-                BC_SR_Database::update_reservation_status($reservation->id, 'manualReview', $response['message'] ?? 'Confirm sync failed.');
+                BC_SR_Database::add_failure(
+                    $is_manual_review ? 'confirm_sync_manual_review' : 'confirm_sync',
+                    $is_manual_review ? 'warning' : 'critical',
+                    $reservation->bc_reservation_id,
+                    $order_id,
+                    $payload,
+                    $message
+                );
+                BC_SR_Database::update_reservation_status($reservation->id, 'manualReview', $message);
             }
         }
+    }
+
+    /**
+     * BC returns the same {success:false, errorCode, message} shape whether
+     * ConfirmSync hit a genuine error or just landed the reservation in
+     * Manual Review because it couldn't yet find matching Sales Order
+     * lines - a timing race with the order-sync extension (order #4828,
+     * 2026-07-14: auto ConfirmSync failed with "0 candidate Sales Line(s)
+     * found", manual retry seconds later succeeded on identical data).
+     * Recognized here so callers can log it as a warning instead of a
+     * critical failure.
+     *
+     * TODO: confirm the exact errorCode BC emits for this case with the BC
+     * team and match on that instead of/alongside the message text.
+     */
+    private static function is_manual_review_response($response) {
+        if (($response['errorCode'] ?? '') === 'NO_CANDIDATE_LINES') {
+            return true;
+        }
+        return (bool) preg_match('/candidate sales line/i', (string) ($response['message'] ?? ''));
     }
 
     public static function get_availability_for_cart_item($cart_item, $bypass_cache = false) {
@@ -597,12 +662,19 @@ class BC_SR_Reservation_Manager {
         return $status ?: 'reserved';
     }
 
+    /**
+     * BC's expiresAt is UTC. Parse it as UTC (whatever offset the input
+     * string carries) and re-anchor it to UTC before formatting, so the
+     * stored value is unambiguous UTC rather than the input's raw digits
+     * with the timezone label silently dropped.
+     */
     private static function parse_datetime($datetime) {
         if (!$datetime) {
             return null;
         }
         try {
-            $dt = new DateTime($datetime);
+            $dt = new DateTime($datetime, new DateTimeZone('UTC'));
+            $dt->setTimezone(new DateTimeZone('UTC'));
             return $dt->format('Y-m-d H:i:s');
         } catch (Exception $e) {
             return null;
