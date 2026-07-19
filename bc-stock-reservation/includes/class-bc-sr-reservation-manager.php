@@ -22,55 +22,109 @@ class BC_SR_Reservation_Manager {
             return array('success' => true, 'skipped' => true);
         }
 
-        $mapping = self::get_bc_mapping($cart_item);
-        if (empty($mapping['item_no'])) {
-            return array('success' => false, 'message' => __('Product is not linked to a Business Central item.', 'bc-stock-reservation'));
-        }
+        $bundle_code = get_post_meta($cart_item['product_id'], '_bc_bundle_code', true);
+        
+        if (!empty($bundle_code)) {
+            $availability = self::get_availability_for_cart_item($cart_item);
+            if ($availability === false) {
+                self::log_availability_check_failure($cart_item);
+                return array('success' => false, 'message' => __('Unable to verify stock right now, please try again.', 'bc-stock-reservation'));
+            }
 
-        $availability = self::get_availability_for_cart_item($cart_item);
-        if ($availability === false) {
-            self::log_availability_check_failure($cart_item);
-            return array('success' => false, 'message' => __('Unable to verify stock right now, please try again.', 'bc-stock-reservation'));
-        }
+            if (!self::reservations_allowed($availability)) {
+                return array('success' => true, 'skipped' => true);
+            }
 
-        if (!self::reservations_allowed($availability)) {
-            return array('success' => true, 'skipped' => true);
-        }
+            $options = array();
+            if (!empty($cart_item['bc_bundle_components'])) {
+                foreach ($cart_item['bc_bundle_components'] as $comp => $opt) {
+                    if (!empty($opt)) {
+                        $options[] = array('componentCode' => sanitize_text_field($comp), 'optionCode' => sanitize_text_field($opt));
+                    }
+                }
+            }
 
-        // BC's baseUomCode from the availability response is the item's real
-        // base unit of measure - authoritative over the mapping's UOM, which
-        // falls back to a global default (PCS) and causes UOM_NOT_FOUND.
-        $uom_code = !empty($availability['base_uom_code'])
-            ? $availability['base_uom_code']
-            : $mapping['uom_code'];
+            $session_id = BC_SR_Session::get_session_id();
+            $correlation_id = self::correlation_id();
+            $location_code = get_option('bc_sr_website_location_code', '');
 
-        $session_id = BC_SR_Session::get_session_id();
-        $correlation_id = self::correlation_id();
-        $payload = array(
-            'idempotencyKey' => self::idempotency_key('reserve', array($session_id, $cart_item_key, $quantity, $mapping)),
-            'correlationId' => $correlation_id,
-            'wooSessionId' => $session_id,
-            'wooCustomerId' => BC_SR_Session::get_customer_id(),
-            'wooCartHash' => self::cart_hash(),
-            'wooCartItemKey' => $cart_item_key,
-            'itemNo' => $mapping['item_no'],
-            'variantCode' => $mapping['variant_code'],
-            'locationCode' => $mapping['location_code'],
-            'uomCode' => $uom_code,
-            'quantity' => (float) $quantity,
-        );
-
-        $response = self::api()->reserve($payload);
-        if (empty($response['success'])) {
-            BC_SR_Database::add_failure(
-                'reserve',
-                !empty($response['retryable']) ? 'warning' : 'critical',
-                $mapping['item_no'],
-                0,
-                array_merge($payload, array('bc_response' => $response)),
-                self::describe_bc_error($response, 'Reserve failed')
+            $payload = array(
+                'idempotencyKey' => self::idempotency_key('reserve_bundle', array($session_id, $cart_item_key, $quantity, $bundle_code, $options)),
+                'correlationId' => $correlation_id,
+                'wooSessionId' => $session_id,
+                'wooCustomerId' => BC_SR_Session::get_customer_id(),
+                'wooCartHash' => self::cart_hash(),
+                'wooCartItemKey' => $cart_item_key,
+                'bundleCode' => $bundle_code,
+                'optionsJson' => wp_json_encode($options),
+                'locationCode' => $location_code,
+                'quantity' => (float) $quantity,
             );
-            return array('success' => false, 'message' => $response['message'] ?? __('Unable to reserve stock.', 'bc-stock-reservation'));
+
+            $response = self::api()->reserve_bundle($payload);
+            if (empty($response['success'])) {
+                BC_SR_Database::add_failure(
+                    'reserve_bundle',
+                    !empty($response['retryable']) ? 'warning' : 'critical',
+                    $bundle_code,
+                    0,
+                    array_merge($payload, array('bc_response' => $response)),
+                    self::describe_bc_error($response, 'Reserve bundle failed')
+                );
+                return array('success' => false, 'message' => $response['message'] ?? __('Unable to reserve stock.', 'bc-stock-reservation'));
+            }
+
+            $mapping = array('item_no' => $bundle_code, 'variant_code' => '', 'location_code' => $location_code);
+            $uom_code = ''; // Handled by components
+
+        } else {
+            $mapping = self::get_bc_mapping($cart_item);
+            if (empty($mapping['item_no'])) {
+                return array('success' => false, 'message' => __('Product is not linked to a Business Central item.', 'bc-stock-reservation'));
+            }
+
+            $availability = self::get_availability_for_cart_item($cart_item);
+            if ($availability === false) {
+                self::log_availability_check_failure($cart_item);
+                return array('success' => false, 'message' => __('Unable to verify stock right now, please try again.', 'bc-stock-reservation'));
+            }
+
+            if (!self::reservations_allowed($availability)) {
+                return array('success' => true, 'skipped' => true);
+            }
+
+            $uom_code = !empty($availability['base_uom_code'])
+                ? $availability['base_uom_code']
+                : $mapping['uom_code'];
+
+            $session_id = BC_SR_Session::get_session_id();
+            $correlation_id = self::correlation_id();
+            $payload = array(
+                'idempotencyKey' => self::idempotency_key('reserve', array($session_id, $cart_item_key, $quantity, $mapping)),
+                'correlationId' => $correlation_id,
+                'wooSessionId' => $session_id,
+                'wooCustomerId' => BC_SR_Session::get_customer_id(),
+                'wooCartHash' => self::cart_hash(),
+                'wooCartItemKey' => $cart_item_key,
+                'itemNo' => $mapping['item_no'],
+                'variantCode' => $mapping['variant_code'],
+                'locationCode' => $mapping['location_code'],
+                'uomCode' => $uom_code,
+                'quantity' => (float) $quantity,
+            );
+
+            $response = self::api()->reserve($payload);
+            if (empty($response['success'])) {
+                BC_SR_Database::add_failure(
+                    'reserve',
+                    !empty($response['retryable']) ? 'warning' : 'critical',
+                    $mapping['item_no'],
+                    0,
+                    array_merge($payload, array('bc_response' => $response)),
+                    self::describe_bc_error($response, 'Reserve failed')
+                );
+                return array('success' => false, 'message' => $response['message'] ?? __('Unable to reserve stock.', 'bc-stock-reservation'));
+            }
         }
 
         $reservation_id = BC_SR_Database::upsert_reservation(array(
@@ -315,31 +369,62 @@ class BC_SR_Reservation_Manager {
     }
 
     public static function get_availability_for_cart_item($cart_item, $bypass_cache = false) {
-        $mapping = self::get_bc_mapping($cart_item);
-        if (empty($mapping['item_no'])) {
-            return null;
-        }
+        $product_id = is_array($cart_item) ? intval($cart_item['product_id'] ?? 0) : intval($cart_item);
+        $bundle_code = get_post_meta($product_id, '_bc_bundle_code', true);
 
-        $cache_key = 'bc_sr_avail_' . md5(serialize(array(
-            $mapping['item_no'],
-            $mapping['variant_code'],
-            $mapping['location_code'],
-            $mapping['uom_code']
-        )));
-
-        if (!$bypass_cache) {
-            $cached = get_transient($cache_key);
-            if (false !== $cached) {
-                return $cached;
+        if (!empty($bundle_code)) {
+            $options = array();
+            if (is_array($cart_item) && !empty($cart_item['bc_bundle_components'])) {
+                foreach ($cart_item['bc_bundle_components'] as $comp => $opt) {
+                    if (!empty($opt)) {
+                        $options[] = array('componentCode' => sanitize_text_field($comp), 'optionCode' => sanitize_text_field($opt));
+                    }
+                }
             }
-        }
 
-        $response = self::api()->get_availability(array(
-            'itemNo' => $mapping['item_no'],
-            'variantCode' => $mapping['variant_code'],
-            'locationCode' => $mapping['location_code'],
-            'uomCode' => $mapping['uom_code'],
-        ));
+            $cache_key = 'bc_sr_avail_' . md5(serialize(array($bundle_code, $options, get_option('bc_sr_website_location_code', ''))));
+
+            if (!$bypass_cache) {
+                $cached = get_transient($cache_key);
+                if (false !== $cached) {
+                    return $cached;
+                }
+            }
+
+            $response = self::api()->get_bundle_availability(array(
+                'bundleCode' => $bundle_code,
+                'optionsJson' => wp_json_encode($options),
+                'locationCode' => get_option('bc_sr_website_location_code', ''),
+                'quantity' => 1
+            ));
+
+        } else {
+            $mapping = self::get_bc_mapping($cart_item);
+            if (empty($mapping['item_no'])) {
+                return null;
+            }
+
+            $cache_key = 'bc_sr_avail_' . md5(serialize(array(
+                $mapping['item_no'],
+                $mapping['variant_code'],
+                $mapping['location_code'],
+                $mapping['uom_code']
+            )));
+
+            if (!$bypass_cache) {
+                $cached = get_transient($cache_key);
+                if (false !== $cached) {
+                    return $cached;
+                }
+            }
+
+            $response = self::api()->get_availability(array(
+                'itemNo' => $mapping['item_no'],
+                'variantCode' => $mapping['variant_code'],
+                'locationCode' => $mapping['location_code'],
+                'uomCode' => $mapping['uom_code'],
+            ));
+        }
 
         if (empty($response['success'])) {
             self::$last_availability_error = $response;

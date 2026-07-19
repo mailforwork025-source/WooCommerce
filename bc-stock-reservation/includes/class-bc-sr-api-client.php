@@ -62,6 +62,66 @@ class BC_SR_API_Client {
         return $this->call_action('GetAvailability', $payload, 1);
     }
 
+    public function get_bundle_availability($payload) {
+        return $this->call_action('GetBundleAvailability', $payload, 1);
+    }
+
+    public function reserve_bundle($payload) {
+        return $this->call_action('ReserveBundle', $payload);
+    }
+
+    public function get_bundle($bundle_code) {
+        return $this->get_api_entity("bundles('{$bundle_code}')");
+    }
+
+    public function get_bundle_components($bundle_code) {
+        return $this->get_api_entity("bundleComponents?\$filter=bundleCode eq '{$bundle_code}'");
+    }
+
+    public function get_bundle_options($bundle_code) {
+        return $this->get_api_entity("bundleOptions?\$filter=bundleCode eq '{$bundle_code}'");
+    }
+
+    private function get_api_entity($entity_path) {
+        if (!$this->is_configured()) {
+            return false;
+        }
+        $company_id = $this->company_id;
+        $token = $this->get_access_token();
+        if (!$token) {
+            return false;
+        }
+
+        $url = sprintf(
+            'https://api.businesscentral.dynamics.com/v2.0/%s/%s/api/bornov/stockReservation/v1.0/companies(%s)/%s',
+            rawurlencode($this->tenant_id),
+            rawurlencode($this->environment),
+            rawurlencode($company_id),
+            $entity_path
+        );
+
+        $response = wp_remote_get($url, array(
+            'headers' => array(
+                'Authorization'    => 'Bearer ' . $token,
+                'Accept'           => 'application/json',
+            ),
+            'timeout' => $this->timeout,
+        ));
+
+        if (is_wp_error($response)) {
+            return false;
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        $body = json_decode(wp_remote_retrieve_body($response), true);
+
+        if ($status >= 400) {
+            return false;
+        }
+
+        return $body['value'] ?? $body;
+    }
+
     public function get_bc_sales_order_lines($sales_order_id) {
         if (!$this->is_configured()) {
             return false;

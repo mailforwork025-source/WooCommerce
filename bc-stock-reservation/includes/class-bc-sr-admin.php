@@ -13,6 +13,53 @@ class BC_SR_Admin {
         add_action('admin_post_bc_sr_save_secret', array(__CLASS__, 'save_secret'));
         add_action('woocommerce_product_options_stock_fields', array(__CLASS__, 'lock_native_backorders_field'), 20);
         add_action('woocommerce_admin_process_product_object', array(__CLASS__, 'freeze_native_backorders_field'));
+        
+        // Bundle Integration
+        add_action('add_meta_boxes', array(__CLASS__, 'add_bundle_meta_box'));
+        add_action('save_post_product', array(__CLASS__, 'save_bundle_meta_box'));
+    }
+
+    /**
+     * BC Bundle Integration Meta Box
+     */
+    public static function add_bundle_meta_box() {
+        add_meta_box(
+            'bc_sr_bundle_meta_box',
+            __('Business Central Bundle', 'bc-stock-reservation'),
+            array(__CLASS__, 'render_bundle_meta_box'),
+            'product',
+            'side',
+            'default'
+        );
+    }
+
+    public static function render_bundle_meta_box($post) {
+        $bundle_code = get_post_meta($post->ID, '_bc_bundle_code', true);
+        wp_nonce_field('bc_sr_save_bundle', 'bc_sr_bundle_nonce');
+        ?>
+        <p>
+            <label for="bc_bundle_code"><strong><?php esc_html_e('Bundle Code', 'bc-stock-reservation'); ?></strong></label>
+            <input type="text" id="bc_bundle_code" name="bc_bundle_code" value="<?php echo esc_attr($bundle_code); ?>" style="width:100%;" />
+            <br />
+            <span class="description"><?php esc_html_e('Enter the Business Central Bundle Code (e.g. OFFICE-CHAIR-001). Leave blank for regular products.', 'bc-stock-reservation'); ?></span>
+        </p>
+        <?php
+    }
+
+    public static function save_bundle_meta_box($post_id) {
+        if (!isset($_POST['bc_sr_bundle_nonce']) || !wp_verify_nonce($_POST['bc_sr_bundle_nonce'], 'bc_sr_save_bundle')) {
+            return;
+        }
+        if (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) {
+            return;
+        }
+        if (!current_user_can('edit_post', $post_id)) {
+            return;
+        }
+
+        if (isset($_POST['bc_bundle_code'])) {
+            update_post_meta($post_id, '_bc_bundle_code', sanitize_text_field($_POST['bc_bundle_code']));
+        }
     }
 
     /**
