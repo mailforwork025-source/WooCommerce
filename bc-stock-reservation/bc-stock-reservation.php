@@ -63,6 +63,7 @@ final class BC_Stock_Reservation {
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-checkout-handler.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-frontend.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-bundle-frontend.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-delivery-frontend.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-admin.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-ajax.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-sync-adapter.php';
@@ -97,6 +98,7 @@ final class BC_Stock_Reservation {
         BC_SR_Admin::init();
         BC_SR_Frontend::init();
         BC_SR_Bundle_Frontend::init();
+        BC_SR_Delivery_Frontend::init();
         BC_SR_Session::init();
         BC_SR_Ajax::init();
         BC_SR_Sync_Adapter::init();

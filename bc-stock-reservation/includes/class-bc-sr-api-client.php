@@ -70,6 +70,10 @@ class BC_SR_API_Client {
         return $this->call_action('ReserveBundle', $payload);
     }
 
+    public function get_delivery_timeline($payload) {
+        return $this->call_action('CalculateDelivery', $payload, 1);
+    }
+
     public function get_bundle($bundle_code) {
         return $this->get_api_entity("bundles('{$bundle_code}')");
     }
