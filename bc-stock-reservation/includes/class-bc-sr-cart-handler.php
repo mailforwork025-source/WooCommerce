@@ -7,11 +7,14 @@ defined('ABSPATH') || exit;
 
 class BC_SR_Cart_Handler {
 
+    const BACKORDER_CAP_CONTACT_URL = 'https://woocommerce-1517602-5873961.cloudwaysapps.com/contact/';
+
     public static function init() {
         add_filter('woocommerce_add_to_cart_validation', array(__CLASS__, 'validate_add_to_cart'), 10, 5);
         add_action('woocommerce_add_to_cart', array(__CLASS__, 'on_add_to_cart'), 10, 6);
         add_action('woocommerce_cart_item_removed', array(__CLASS__, 'on_cart_item_removed'), 10, 2);
         add_action('woocommerce_after_cart_item_quantity_update', array(__CLASS__, 'on_quantity_update'), 10, 4);
+        add_filter('woocommerce_update_cart_validation', array(__CLASS__, 'validate_update_cart'), 10, 4);
         add_filter('woocommerce_get_availability', array(__CLASS__, 'filter_availability'), 10, 2);
         add_filter('woocommerce_get_availability_text', array(__CLASS__, 'filter_availability_text'), 10, 2);
     }
@@ -42,8 +45,52 @@ class BC_SR_Cart_Handler {
 
         $availability = get_transient($cache_key);
         if (false !== $availability) {
-            if ((float) $availability['available_qty'] < $quantity && !BC_SR_Reservation_Manager::backorders_allowed($availability)) {
+            if ((float) $availability['available_qty'] < $quantity) {
+                if (!BC_SR_Reservation_Manager::backorders_allowed($availability)) {
+                    wc_add_notice(__('This product is currently out of stock.', 'bc-stock-reservation'), 'error');
+                    return false;
+                }
+                if (!BC_SR_Reservation_Manager::backorders_within_cap($availability, $quantity)) {
+                    self::add_backorder_cap_notice();
+                    return false;
+                }
+            }
+        }
+
+        return $passed;
+    }
+
+    public static function validate_update_cart($passed, $cart_item_key, $values, $quantity) {
+        if (get_option('bc_sr_enable_reservations', 'yes') !== 'yes' || !$passed) {
+            return $passed;
+        }
+
+        $cart_item = array(
+            'product_id' => $values['product_id'] ?? 0,
+            'variation_id' => $values['variation_id'] ?? 0,
+            'variation' => $values['variation'] ?? array(),
+        );
+
+        $mapping = BC_SR_Reservation_Manager::get_bc_mapping($cart_item);
+        if (empty($mapping['item_no'])) {
+            return $passed;
+        }
+
+        $cache_key = 'bc_sr_avail_' . md5(serialize(array(
+            $mapping['item_no'],
+            $mapping['variant_code'],
+            $mapping['location_code'],
+            $mapping['uom_code']
+        )));
+
+        $availability = get_transient($cache_key);
+        if (false !== $availability && (float) $availability['available_qty'] < $quantity) {
+            if (!BC_SR_Reservation_Manager::backorders_allowed($availability)) {
                 wc_add_notice(__('This product is currently out of stock.', 'bc-stock-reservation'), 'error');
+                return false;
+            }
+            if (!BC_SR_Reservation_Manager::backorders_within_cap($availability, $quantity)) {
+                self::add_backorder_cap_notice();
                 return false;
             }
         }
@@ -64,7 +111,11 @@ class BC_SR_Cart_Handler {
         $result = BC_SR_Reservation_Manager::reserve_cart_item($cart_item_key, $cart_item, $quantity);
         if (empty($result['success'])) {
             WC()->cart->remove_cart_item($cart_item_key);
-            wc_add_notice($result['message'] ?? __('Unable to reserve stock.', 'bc-stock-reservation'), 'error');
+            if (!empty($result['cap_exceeded'])) {
+                self::add_backorder_cap_notice();
+            } else {
+                wc_add_notice($result['message'] ?? __('Unable to reserve stock.', 'bc-stock-reservation'), 'error');
+            }
             return;
         }
 
@@ -85,7 +136,11 @@ class BC_SR_Cart_Handler {
         $result = BC_SR_Reservation_Manager::reserve_cart_item($cart_item_key, $cart_item, $quantity);
         if (empty($result['success'])) {
             $cart->set_quantity($cart_item_key, $old_quantity, false);
-            wc_add_notice($result['message'] ?? __('Unable to update stock reservation.', 'bc-stock-reservation'), 'error');
+            if (!empty($result['cap_exceeded'])) {
+                self::add_backorder_cap_notice();
+            } else {
+                wc_add_notice($result['message'] ?? __('Unable to update stock reservation.', 'bc-stock-reservation'), 'error');
+            }
             return;
         }
 
@@ -141,6 +196,27 @@ class BC_SR_Cart_Handler {
         return BC_SR_Reservation_Manager::backorders_allowed($data)
             ? __('Available on backorder', 'bc-stock-reservation')
             : __('Out of stock', 'bc-stock-reservation');
+    }
+
+    /**
+     * Shown in place of the normal out-of-stock/backorder-failed notice when
+     * a request overshoots availability by more than the backorder cap -
+     * WooCommerce core notice templates render notices through
+     * wp_kses_post(), which permits <a href>, so the button survives; class/
+     * target attributes are not guaranteed to survive kses stripping
+     * depending on the active theme/WP version and should be spot-checked
+     * in a real browser render.
+     */
+    private static function add_backorder_cap_notice() {
+        wc_add_notice(
+            sprintf(
+                '%s <a href="%s" class="button" target="_blank" rel="noopener">%s</a>',
+                esc_html__('This quantity exceeds what we can currently offer on backorder.', 'bc-stock-reservation'),
+                esc_url(self::BACKORDER_CAP_CONTACT_URL),
+                esc_html__('Contact Us', 'bc-stock-reservation')
+            ),
+            'error'
+        );
     }
 
     private static function store_session_line_state($cart_item_key, $result) {

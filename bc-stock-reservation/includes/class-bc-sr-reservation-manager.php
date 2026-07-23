@@ -35,6 +35,10 @@ class BC_SR_Reservation_Manager {
                 return array('success' => true, 'skipped' => true);
             }
 
+            if (!self::backorders_within_cap($availability, $quantity)) {
+                return array('success' => false, 'cap_exceeded' => true, 'message' => __('This quantity exceeds what we can currently offer on backorder.', 'bc-stock-reservation'));
+            }
+
             $options = array();
             if (!empty($cart_item['bc_bundle_components'])) {
                 foreach ($cart_item['bc_bundle_components'] as $comp => $opt) {
@@ -91,6 +95,10 @@ class BC_SR_Reservation_Manager {
 
             if (!self::reservations_allowed($availability)) {
                 return array('success' => true, 'skipped' => true);
+            }
+
+            if (!self::backorders_within_cap($availability, $quantity)) {
+                return array('success' => false, 'cap_exceeded' => true, 'message' => __('This quantity exceeds what we can currently offer on backorder.', 'bc-stock-reservation'));
             }
 
             $uom_code = !empty($availability['base_uom_code'])
@@ -523,6 +531,23 @@ class BC_SR_Reservation_Manager {
             return false;
         }
         return is_array($availability_data) && !empty($availability_data['backorder_enabled']);
+    }
+
+    /**
+     * Separate gate from backorders_allowed(): even when backorders are
+     * allowed for an item, a single request that overshoots availability
+     * by more than $cap units needs a human (Contact Us) rather than an
+     * automatic backorder. $availability_data must be an array; anything
+     * else is treated as "can't evaluate, don't block here" and left to
+     * the existing stock/backorder checks.
+     */
+    public static function backorders_within_cap($availability_data, $requested_qty, $cap = 50) {
+        if (!is_array($availability_data)) {
+            return true;
+        }
+        $available_qty = isset($availability_data['available_qty']) ? (float) $availability_data['available_qty'] : 0;
+        $over_by = $requested_qty - $available_qty;
+        return $over_by <= $cap;
     }
 
     /**
