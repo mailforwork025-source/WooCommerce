@@ -27,6 +27,20 @@ class BC_SR_Cart_Handler {
         add_filter('woocommerce_update_cart_validation', array(__CLASS__, 'validate_update_cart'), 10, 4);
         add_filter('woocommerce_get_availability', array(__CLASS__, 'filter_availability'), 10, 2);
         add_filter('woocommerce_get_availability_text', array(__CLASS__, 'filter_availability_text'), 10, 2);
+        add_filter('woocommerce_get_cart_item_from_session', array(__CLASS__, 'restore_reservation_cart_item_data'), 10, 2);
+    }
+
+    // Custom cart_contents keys aren't auto-restored when WC rebuilds the
+    // cart from session storage on a later pageview - must be re-attached
+    // here or they vanish before checkout ever sees them.
+    public static function restore_reservation_cart_item_data($cart_item, $values) {
+        if (isset($values['bc_sr_reservation_id'])) {
+            $cart_item['bc_sr_reservation_id'] = $values['bc_sr_reservation_id'];
+        }
+        if (isset($values['bc_sr_reservation_line_id'])) {
+            $cart_item['bc_sr_reservation_line_id'] = $values['bc_sr_reservation_line_id'];
+        }
+        return $cart_item;
     }
 
     public static function validate_add_to_cart($passed, $product_id, $quantity, $variation_id = 0, $variations = array()) {
@@ -235,6 +249,14 @@ class BC_SR_Cart_Handler {
         WC()->session->set('bc_sr_reservation_' . $cart_item_key, sanitize_text_field($result['reservation_id'] ?? ''));
         WC()->session->set('bc_sr_reservation_line_' . $cart_item_key, sanitize_text_field($result['reservation_line_id'] ?? ''));
         WC()->session->set('bc_sr_expires_' . $cart_item_key, $result['expires_at'] ?? '');
+
+        // Durable linkage: lives on the cart item itself, travels with the
+        // order line via woocommerce_checkout_create_order_line_item - no
+        // session lookup required at checkout time.
+        if (WC()->cart && isset(WC()->cart->cart_contents[$cart_item_key])) {
+            WC()->cart->cart_contents[$cart_item_key]['bc_sr_reservation_id'] = sanitize_text_field($result['reservation_id'] ?? '');
+            WC()->cart->cart_contents[$cart_item_key]['bc_sr_reservation_line_id'] = sanitize_text_field($result['reservation_line_id'] ?? '');
+        }
 
         if (!empty($result['has_backorder'])) {
             WC()->session->set('bc_sr_backorder_' . $cart_item_key, (float) $result['backorder_qty']);
