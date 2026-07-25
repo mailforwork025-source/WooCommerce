@@ -13,10 +13,47 @@ class BC_SR_Admin {
         add_action('admin_post_bc_sr_save_secret', array(__CLASS__, 'save_secret'));
         add_action('woocommerce_product_options_stock_fields', array(__CLASS__, 'lock_native_backorders_field'), 20);
         add_action('woocommerce_admin_process_product_object', array(__CLASS__, 'freeze_native_backorders_field'));
-        
+        add_action('wp_dashboard_setup', array(__CLASS__, 'add_dashboard_widget'));
+
         // Bundle Integration
         add_action('add_meta_boxes', array(__CLASS__, 'add_bundle_meta_box'));
         add_action('save_post_product', array(__CLASS__, 'save_bundle_meta_box'));
+    }
+
+    /**
+     * Resolves the configured backorder notification recipients, falling
+     * back to admin_email so the notification is never silently disabled
+     * just because the field was left blank.
+     *
+     * @return string[] Valid email addresses.
+     */
+    public static function get_backorder_notification_emails() {
+        $raw = get_option('bc_sr_backorder_notification_email', '');
+        $emails = array_values(array_filter(array_map('trim', explode(',', $raw)), 'is_email'));
+        if (empty($emails)) {
+            $admin_email = get_option('admin_email');
+            return $admin_email ? array($admin_email) : array();
+        }
+        return $emails;
+    }
+
+    public static function add_dashboard_widget() {
+        if (!current_user_can('manage_woocommerce')) {
+            return;
+        }
+        wp_add_dashboard_widget(
+            'bc_sr_backorder_widget',
+            __('Pending Backorders', 'bc-stock-reservation'),
+            array(__CLASS__, 'render_dashboard_widget')
+        );
+    }
+
+    public static function render_dashboard_widget() {
+        $count = BC_SR_Database::count_pending_backorders();
+        ?>
+        <p style="font-size:2em;font-weight:600;margin:0 0 .25em;"><?php echo esc_html(number_format_i18n($count)); ?></p>
+        <p><?php esc_html_e('Reservation line items currently carrying an outstanding backorder quantity.', 'bc-stock-reservation'); ?></p>
+        <?php
     }
 
     /**
@@ -153,6 +190,7 @@ class BC_SR_Admin {
             'bc_sr_reservation_duration',
             'bc_sr_warning_seconds',
             'bc_sr_api_timeout',
+            'bc_sr_backorder_notification_email',
         );
 
         foreach ($fields as $field) {
@@ -209,6 +247,9 @@ class BC_SR_Admin {
                     <?php self::text_row('bc_sr_default_uom_code', __('Default UOM Code', 'bc-stock-reservation'), 'PCS'); ?>
                     <?php self::text_row('bc_sr_reservation_duration', __('Reservation Duration Minutes', 'bc-stock-reservation'), '15', 'number'); ?>
                     <?php self::text_row('bc_sr_warning_seconds', __('Expiry Warning Seconds', 'bc-stock-reservation'), '120', 'number'); ?>
+
+                    <tr><th colspan="2"><h2><?php esc_html_e('Backorder Notifications', 'bc-stock-reservation'); ?></h2></th></tr>
+                    <?php self::text_row('bc_sr_backorder_notification_email', __('Backorder Notification Email', 'bc-stock-reservation'), '', 'text', __('Comma-separated for multiple addresses. Leave blank to use the site admin email.', 'bc-stock-reservation')); ?>
                 </table>
                 <?php submit_button(); ?>
             </form>
@@ -287,11 +328,16 @@ class BC_SR_Admin {
         <?php
     }
 
-    private static function text_row($option, $label, $default = '', $type = 'text') {
+    private static function text_row($option, $label, $default = '', $type = 'text', $description = '') {
         ?>
         <tr>
             <th><label for="<?php echo esc_attr($option); ?>"><?php echo esc_html($label); ?></label></th>
-            <td><input type="<?php echo esc_attr($type); ?>" id="<?php echo esc_attr($option); ?>" name="<?php echo esc_attr($option); ?>" value="<?php echo esc_attr(get_option($option, $default)); ?>" class="regular-text" /></td>
+            <td>
+                <input type="<?php echo esc_attr($type); ?>" id="<?php echo esc_attr($option); ?>" name="<?php echo esc_attr($option); ?>" value="<?php echo esc_attr(get_option($option, $default)); ?>" class="regular-text" />
+                <?php if ($description) : ?>
+                    <p class="description"><?php echo esc_html($description); ?></p>
+                <?php endif; ?>
+            </td>
         </tr>
         <?php
     }

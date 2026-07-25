@@ -525,6 +525,19 @@ class BC_SR_Database {
             $limit
         ));
     }
+
+    /**
+     * Counts reservation lines still carrying a backorder quantity whose
+     * reservation hasn't been released/cancelled - i.e. backorders that are
+     * still outstanding, for the wp-admin dashboard widget.
+     */
+    public static function count_pending_backorders() {
+        global $wpdb;
+        return (int) $wpdb->get_var(
+            "SELECT COUNT(*) FROM " . self::table(self::LINES_TABLE) . "
+             WHERE backorder_qty_base > 0 AND status IN ('reserved','pendingOrder','manualReview')"
+        );
+    }
 }
 
 add_filter('cron_schedules', function ($schedules) {
