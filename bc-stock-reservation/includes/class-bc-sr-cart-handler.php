@@ -9,6 +9,16 @@ class BC_SR_Cart_Handler {
 
     const BACKORDER_CAP_CONTACT_URL = 'https://woocommerce-1517602-5873961.cloudwaysapps.com/contact/';
 
+    /**
+     * Re-entrancy guard for on_quantity_update()'s revert-on-failure path.
+     * WC_Cart::set_quantity() fires woocommerce_after_cart_item_quantity_update
+     * unconditionally (regardless of $refresh_totals), so reverting a failed
+     * reservation by calling set_quantity() re-enters this method for the same
+     * cart item key. Without this guard, a persistently-failing reservation
+     * causes unbounded recursion between this method and set_quantity().
+     */
+    private static $reverting = array();
+
     public static function init() {
         add_filter('woocommerce_add_to_cart_validation', array(__CLASS__, 'validate_add_to_cart'), 10, 5);
         add_action('woocommerce_add_to_cart', array(__CLASS__, 'on_add_to_cart'), 10, 6);
@@ -30,30 +40,24 @@ class BC_SR_Cart_Handler {
             'variation' => $variations,
         );
 
-        // Check ONLY transient cache to avoid duplicate API calls during validation
+        // Fetched fresh (bypass_cache) on purpose: this gate must never depend
+        // on whatever incidentally warmed/left the shared availability cache
+        // (e.g. a product page's read-only display check) - it has to reflect
+        // BC's current state at the moment of this specific add-to-cart.
         $mapping = BC_SR_Reservation_Manager::get_bc_mapping($cart_item);
         if (empty($mapping['item_no'])) {
             return $passed;
         }
 
-        $cache_key = 'bc_sr_avail_' . md5(serialize(array(
-            $mapping['item_no'],
-            $mapping['variant_code'],
-            $mapping['location_code'],
-            $mapping['uom_code']
-        )));
-
-        $availability = get_transient($cache_key);
-        if (false !== $availability) {
-            if ((float) $availability['available_qty'] < $quantity) {
-                if (!BC_SR_Reservation_Manager::backorders_allowed($availability)) {
-                    wc_add_notice(__('This product is currently out of stock.', 'bc-stock-reservation'), 'error');
-                    return false;
-                }
-                if (!BC_SR_Reservation_Manager::backorders_within_cap($availability, $quantity)) {
-                    self::add_backorder_cap_notice();
-                    return false;
-                }
+        $availability = BC_SR_Reservation_Manager::get_availability_for_cart_item($cart_item, true);
+        if (is_array($availability) && (float) $availability['available_qty'] < $quantity) {
+            if (!BC_SR_Reservation_Manager::backorders_allowed($availability)) {
+                wc_add_notice(__('This product is currently out of stock.', 'bc-stock-reservation'), 'error');
+                return false;
+            }
+            if (!BC_SR_Reservation_Manager::backorders_within_cap($availability, $quantity)) {
+                self::add_backorder_cap_notice();
+                return false;
             }
         }
 
@@ -71,20 +75,16 @@ class BC_SR_Cart_Handler {
             'variation' => $values['variation'] ?? array(),
         );
 
+        // Same reasoning as validate_add_to_cart(): fetched fresh, never from
+        // the shared cache, so this gate can't be influenced by unrelated
+        // read-only callers (e.g. fpp-delivery-time's display checks).
         $mapping = BC_SR_Reservation_Manager::get_bc_mapping($cart_item);
         if (empty($mapping['item_no'])) {
             return $passed;
         }
 
-        $cache_key = 'bc_sr_avail_' . md5(serialize(array(
-            $mapping['item_no'],
-            $mapping['variant_code'],
-            $mapping['location_code'],
-            $mapping['uom_code']
-        )));
-
-        $availability = get_transient($cache_key);
-        if (false !== $availability && (float) $availability['available_qty'] < $quantity) {
+        $availability = BC_SR_Reservation_Manager::get_availability_for_cart_item($cart_item, true);
+        if (is_array($availability) && (float) $availability['available_qty'] < $quantity) {
             if (!BC_SR_Reservation_Manager::backorders_allowed($availability)) {
                 wc_add_notice(__('This product is currently out of stock.', 'bc-stock-reservation'), 'error');
                 return false;
@@ -128,6 +128,10 @@ class BC_SR_Cart_Handler {
     }
 
     public static function on_quantity_update($cart_item_key, $quantity, $old_quantity, $cart) {
+        if (!empty(self::$reverting[$cart_item_key])) {
+            return; // already handling a revert for this item, stop recursion
+        }
+
         $cart_item = $cart->get_cart_item($cart_item_key);
         if (!$cart_item) {
             return;
@@ -135,7 +139,12 @@ class BC_SR_Cart_Handler {
 
         $result = BC_SR_Reservation_Manager::reserve_cart_item($cart_item_key, $cart_item, $quantity);
         if (empty($result['success'])) {
-            $cart->set_quantity($cart_item_key, $old_quantity, false);
+            self::$reverting[$cart_item_key] = true;
+            try {
+                $cart->set_quantity($cart_item_key, $old_quantity, false);
+            } finally {
+                self::$reverting[$cart_item_key] = false;
+            }
             if (!empty($result['cap_exceeded'])) {
                 self::add_backorder_cap_notice();
             } else {

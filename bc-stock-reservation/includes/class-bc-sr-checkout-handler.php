@@ -15,7 +15,9 @@ class BC_SR_Checkout_Handler {
     }
 
     public static function on_order_processed($order_id, $posted_data, $order) {
-        error_log(sprintf('[BC_SR HOOK-FIRED] woocommerce_checkout_order_processed order_id=%d', $order_id));
+        if (defined('WP_DEBUG') && WP_DEBUG) {
+            error_log(sprintf('[BC_SR HOOK-FIRED] woocommerce_checkout_order_processed order_id=%d', $order_id));
+        }
         BC_SR_Admin::trace(sprintf('woocommerce_checkout_order_processed fired order_id=%d', $order_id));
         BC_SR_Reservation_Manager::convert_to_pending_order($order_id);
     }

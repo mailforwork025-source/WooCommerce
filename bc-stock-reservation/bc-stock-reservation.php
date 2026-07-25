@@ -3,7 +3,7 @@
  * Plugin Name: BC Stock Reservation
  * Plugin URI: https://example.com/bc-stock-reservation
  * Description: Stock hold and cart reservation for WooCommerce with Microsoft Dynamics 365 Business Central integration. Works alongside existing BC sync without modifying it.
- * Version: 1.0.2
+ * Version: 1.0.3
  * Author: Bornov Engineering
  * Author URI: https://example.com
  * Requires at least: 6.0
@@ -14,6 +14,10 @@
  * Text Domain: bc-stock-reservation
  *
  * == Changelog ==
+ *
+ * = 1.0.3 - 2026-07-16 =
+ * * Fix: checkout hook logging now gated behind WP_DEBUG to prevent
+ *   unbounded PHP error log growth in production.
  *
  * = 1.0.2 - 2026-07-16 =
  * * Fix: prevents a permanently-failing reservation from retrying
@@ -32,7 +36,7 @@
 
 defined('ABSPATH') || exit;
 
-define('BC_SR_VERSION', '1.0.2');
+define('BC_SR_VERSION', '1.0.3');
 define('BC_SR_PLUGIN_FILE', __FILE__);
 define('BC_SR_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('BC_SR_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -94,7 +98,11 @@ final class BC_Stock_Reservation {
 
         BC_SR_Cart_Handler::init();
         BC_SR_Checkout_Handler::init();
-        BC_SR_Database::init();
+        // BC_SR_Database::init(); // TODO: BC_SR_Database has no init() method — its
+        // setup is already handled via activate()/maybe_upgrade() in init_hooks().
+        // Commented out 2026-07-23 to fix a site-wide fatal error. Remove this line
+        // entirely once confirmed unnecessary, or implement init() if it was meant to
+        // do something specific.
         BC_SR_Admin::init();
         BC_SR_Frontend::init();
         BC_SR_Bundle_Frontend::init();

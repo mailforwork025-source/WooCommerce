@@ -390,6 +390,14 @@ class BC_SR_API_Client {
 
         $value = $data['value'] ?? $data[$action . '_Result'] ?? $data;
         if (is_string($value)) {
+            // Defensive fallback for a known AL-side bug: Format(Boolean) in Business
+            // Central emits unquoted "Yes"/"No" barewords instead of valid JSON true/false,
+            // which breaks json_decode() and silently discards the entire response. This
+            // sanitizes those known cases before decoding. The real fix belongs on the
+            // BC/AL side (see GetAvailability in ReservationManagement.Codeunit.al) —
+            // this is a safety net, not a long-term solution.
+            $value = preg_replace('/:\s*Yes\b/', ': true', $value);
+            $value = preg_replace('/:\s*No\b/', ': false', $value);
             $decoded = json_decode($value, true);
             if (is_array($decoded)) {
                 return $decoded + array('retryable' => false);
