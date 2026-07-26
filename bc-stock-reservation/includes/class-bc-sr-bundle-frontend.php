@@ -73,14 +73,18 @@ class BC_SR_Bundle_Frontend {
                     var selectedOptions = [];
                     var allRequiredSelected = true;
 
+                    // Reset styling
+                    $('.bc-sr-bundle-select').css('border-color', '');
+
                     $('.bc-sr-bundle-select').each(function() {
                         var compCode = $(this).attr('name').match(/\[(.*?)\]/)[1];
                         var optCode = $(this).val();
                         if (!optCode && $(this).find('option[value=""]').text() === 'Choose an option') {
                             allRequiredSelected = false;
                         }
+                        // Send optionTitle instead of componentCode to match new BC logic
                         if (optCode) {
-                            selectedOptions.push({ componentCode: compCode, optionCode: optCode });
+                            selectedOptions.push({ optionTitle: compCode, itemNo: optCode });
                         }
                     });
 
@@ -90,11 +94,30 @@ class BC_SR_Bundle_Frontend {
                             bundle_code: bundleCode,
                             options: JSON.stringify(selectedOptions)
                         }, function(response) {
-                            if (response.success && response.data.availableQtyBase > 0) {
-                                $('.bc-sr-bundle-availability-message').html('<p style="color:green;">In Stock</p>');
-                                $('.single_add_to_cart_button').prop('disabled', false);
+                            if (response.success) {
+                                if (response.data.availableQtyBase > 0) {
+                                    $('.bc-sr-bundle-availability-message').html('<p style="color:green;">In Stock</p>');
+                                    $('.single_add_to_cart_button').prop('disabled', false);
+                                } else {
+                                    var outOfStockMsg = '<p style="color:red;">Out of Stock</p>';
+                                    if (response.data.componentsAvailability && response.data.componentsAvailability.length > 0) {
+                                        var outOfStockComps = [];
+                                        $.each(response.data.componentsAvailability, function(i, comp) {
+                                            if (comp.availableQtyBase <= 0) {
+                                                outOfStockComps.push(comp.optionTitle);
+                                                // Highlight dropdown
+                                                $('select[name="bc_bundle_components[' + comp.optionTitle + ']"]').css('border-color', 'red');
+                                            }
+                                        });
+                                        if (outOfStockComps.length > 0) {
+                                            outOfStockMsg = '<p style="color:red;">This bundle is currently unavailable because <strong>' + outOfStockComps.join(', ') + '</strong> is out of stock.</p>';
+                                        }
+                                    }
+                                    $('.bc-sr-bundle-availability-message').html(outOfStockMsg);
+                                    $('.single_add_to_cart_button').prop('disabled', true);
+                                }
                             } else {
-                                $('.bc-sr-bundle-availability-message').html('<p style="color:red;">Out of Stock</p>');
+                                $('.bc-sr-bundle-availability-message').html('<p style="color:red;">Error checking availability.</p>');
                                 $('.single_add_to_cart_button').prop('disabled', true);
                             }
                         });
@@ -130,7 +153,8 @@ class BC_SR_Bundle_Frontend {
 
         if ($result && isset($result['success']) && $result['success']) {
             wp_send_json_success(array(
-                'availableQtyBase' => isset($result['availableQtyBase']) ? floatval($result['availableQtyBase']) : 0
+                'availableQtyBase' => isset($result['availableQtyBase']) ? floatval($result['availableQtyBase']) : 0,
+                'componentsAvailability' => isset($result['componentsAvailability']) ? $result['componentsAvailability'] : array()
             ));
         } else {
             wp_send_json_error(array('message' => 'Check failed.'));
@@ -150,7 +174,7 @@ class BC_SR_Bundle_Frontend {
             $selected_options = array();
             foreach ($_POST['bc_bundle_components'] as $comp => $opt) {
                 if (!empty($opt)) {
-                    $selected_options[] = array('componentCode' => sanitize_text_field($comp), 'optionCode' => sanitize_text_field($opt));
+                    $selected_options[] = array('optionTitle' => sanitize_text_field($comp), 'itemNo' => sanitize_text_field($opt));
                 }
             }
 
@@ -162,8 +186,25 @@ class BC_SR_Bundle_Frontend {
             );
             $result = $api->get_bundle_availability($payload);
 
-            if (!$result || empty($result['success']) || floatval($result['availableQtyBase']) < $quantity) {
-                wc_add_notice(__('Selected options are out of stock.', 'bc-stock-reservation'), 'error');
+            if (!$result || empty($result['success'])) {
+                wc_add_notice(__('Unable to verify bundle stock. Please try again.', 'bc-stock-reservation'), 'error');
+                return false;
+            }
+
+            if (floatval($result['availableQtyBase']) < $quantity) {
+                $error_msg = __('Selected options are out of stock.', 'bc-stock-reservation');
+                if (isset($result['componentsAvailability']) && is_array($result['componentsAvailability'])) {
+                    $out_of_stock = array();
+                    foreach ($result['componentsAvailability'] as $comp) {
+                        if (floatval($comp['availableQtyBase']) < $quantity) {
+                            $out_of_stock[] = $comp['optionTitle'];
+                        }
+                    }
+                    if (!empty($out_of_stock)) {
+                        $error_msg = sprintf(__('This bundle is unavailable because %s is out of stock.', 'bc-stock-reservation'), implode(', ', $out_of_stock));
+                    }
+                }
+                wc_add_notice($error_msg, 'error');
                 return false;
             }
         }
