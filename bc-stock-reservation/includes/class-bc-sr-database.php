@@ -339,6 +339,25 @@ class BC_SR_Database {
         ), array('id' => $id));
     }
 
+    /**
+     * Atomically transitions a reservation from 'reserved' to 'converting'
+     * before attempting BC conversion, so two near-simultaneous conversion
+     * attempts for the same reservation (concurrent request, or a stale
+     * reservation ID reused by a second, unrelated order) can't both proceed
+     * to call BC. Returns false if the reservation wasn't in 'reserved'
+     * status when this ran - the caller must not touch its status further
+     * in that case, since some other process/order already owns it.
+     */
+    public static function claim_reservation_for_conversion($id) {
+        global $wpdb;
+        $updated = $wpdb->update(
+            self::table(self::RESERVATIONS_TABLE),
+            array('status' => 'converting', 'updated_at' => current_time('mysql')),
+            array('id' => $id, 'status' => 'reserved')
+        );
+        return $updated === 1;
+    }
+
     public static function update_reservation_order($id, $woo_order_id, $woo_order_no) {
         global $wpdb;
         return $wpdb->update(self::table(self::RESERVATIONS_TABLE), array(
@@ -428,13 +447,39 @@ class BC_SR_Database {
         ));
     }
 
+    const MAX_OUTBOX_RETRIES = 10;
+
+    /**
+     * Backstop cap so an outbox item whose failure type wasn't correctly
+     * classified as terminal (see mark_outbox_failed()) doesn't retry
+     * hourly forever. Genuinely terminal failures should already be routed
+     * to mark_outbox_failed() directly by the caller before ever reaching
+     * this many attempts.
+     */
     public static function mark_outbox_retry($id, $error, $retry_count) {
         global $wpdb;
+        if ($retry_count > self::MAX_OUTBOX_RETRIES) {
+            return self::mark_outbox_failed($id, $error . ' (exceeded max retry attempts of ' . self::MAX_OUTBOX_RETRIES . ')');
+        }
         $delay = min(3600, max(60, pow(2, min(8, $retry_count)) * 60));
         return $wpdb->update(self::table(self::OUTBOX_TABLE), array(
             'status' => 'retry',
             'retry_count' => $retry_count,
             'next_retry_at' => gmdate('Y-m-d H:i:s', time() + $delay),
+            'last_error' => $error,
+            'updated_at' => current_time('mysql'),
+        ), array('id' => $id));
+    }
+
+    /**
+     * Terminal failure - stops the outbox item from being picked up again
+     * by get_due_outbox() (which only selects 'pending'/'retry'), instead
+     * of retrying an operation BC has already definitively rejected.
+     */
+    public static function mark_outbox_failed($id, $error) {
+        global $wpdb;
+        return $wpdb->update(self::table(self::OUTBOX_TABLE), array(
+            'status' => 'failed',
             'last_error' => $error,
             'updated_at' => current_time('mysql'),
         ), array('id' => $id));

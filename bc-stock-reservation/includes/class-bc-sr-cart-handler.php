@@ -28,6 +28,39 @@ class BC_SR_Cart_Handler {
         add_filter('woocommerce_get_availability', array(__CLASS__, 'filter_availability'), 10, 2);
         add_filter('woocommerce_get_availability_text', array(__CLASS__, 'filter_availability_text'), 10, 2);
         add_filter('woocommerce_get_cart_item_from_session', array(__CLASS__, 'restore_reservation_cart_item_data'), 10, 2);
+        add_action('woocommerce_checkout_process', array(__CLASS__, 'validate_checkout_reservation_expiry'));
+    }
+
+    /**
+     * The "Reservation expires in:" countdown (BC_SR_Frontend) and its
+     * "EXPIRED" state are purely a client-side display - frontend.js never
+     * blocks form submission once expired, so nothing previously stopped a
+     * customer from completing checkout with a long-dead reservation ID
+     * (see order #4863/#4864: a reservation created ~12.5 hours earlier was
+     * still used at checkout). This is the actual server-side gate, using
+     * the same cached expiry the countdown already displays - no live BC
+     * call needed.
+     */
+    public static function validate_checkout_reservation_expiry() {
+        if (get_option('bc_sr_enable_reservations', 'yes') !== 'yes' || !WC()->session || !WC()->cart) {
+            return;
+        }
+
+        $now = time();
+        foreach (WC()->cart->get_cart() as $cart_item_key => $cart_item) {
+            // Durable value first (survives the same way bc_sr_reservation_id
+            // does), WC session scalar as a fallback for carts predating this.
+            $expires = $cart_item['bc_sr_expires_at'] ?? WC()->session->get('bc_sr_expires_' . $cart_item_key);
+            if (!$expires) {
+                continue;
+            }
+
+            $expires_ts = strtotime($expires . ' UTC');
+            if ($expires_ts && $expires_ts <= $now) {
+                wc_add_notice(__('Your stock reservation for one or more cart items has expired. Please refresh your cart so we can confirm current availability before placing your order.', 'bc-stock-reservation'), 'error');
+                return;
+            }
+        }
     }
 
     // Custom cart_contents keys aren't auto-restored when WC rebuilds the
@@ -39,6 +72,9 @@ class BC_SR_Cart_Handler {
         }
         if (isset($values['bc_sr_reservation_line_id'])) {
             $cart_item['bc_sr_reservation_line_id'] = $values['bc_sr_reservation_line_id'];
+        }
+        if (isset($values['bc_sr_expires_at'])) {
+            $cart_item['bc_sr_expires_at'] = $values['bc_sr_expires_at'];
         }
         return $cart_item;
     }
@@ -256,6 +292,7 @@ class BC_SR_Cart_Handler {
         if (WC()->cart && isset(WC()->cart->cart_contents[$cart_item_key])) {
             WC()->cart->cart_contents[$cart_item_key]['bc_sr_reservation_id'] = sanitize_text_field($result['reservation_id'] ?? '');
             WC()->cart->cart_contents[$cart_item_key]['bc_sr_reservation_line_id'] = sanitize_text_field($result['reservation_line_id'] ?? '');
+            WC()->cart->cart_contents[$cart_item_key]['bc_sr_expires_at'] = $result['expires_at'] ?? '';
         }
 
         if (!empty($result['has_backorder'])) {

@@ -249,6 +249,34 @@ class BC_SR_Reservation_Manager {
         $ok = true;
 
         foreach ($reservations as $reservation) {
+            // Atomic claim: closes the race that let order #4863 and #4864
+            // both attempt to convert the same reservation (BC rejected the
+            // second as an invalid state transition, and it was wrongly
+            // downgraded to manualReview even though #4863 had already
+            // succeeded). If the claim fails, some other process/order
+            // already owns this reservation - don't touch its status.
+            if (!BC_SR_Database::claim_reservation_for_conversion($reservation->id)) {
+                $current = BC_SR_Database::get_reservation_by_bc_id($reservation->bc_reservation_id);
+                if ($current && (int) $current->woo_order_id === (int) $order_id && $current->status === 'pendingOrder') {
+                    BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d reservation=%s already converted for this order, skipping', $order_id, $reservation->bc_reservation_id));
+                    continue;
+                }
+
+                $ok = false;
+                $owner = $current ? (int) $current->woo_order_id : 0;
+                $status_now = $current ? $current->status : 'unknown';
+                $message = sprintf(
+                    'Reservation already claimed elsewhere (current status=%s, owning order=%d) before order #%d could convert it.',
+                    $status_now,
+                    $owner,
+                    $order_id
+                );
+                BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d reservation=%s CLAIM FAILED: %s', $order_id, $reservation->bc_reservation_id, $message));
+                BC_SR_Database::add_failure('convert_claim_conflict', 'critical', $reservation->bc_reservation_id, $order_id, array(), $message);
+                self::notify_conversion_failure($order, $reservation, array('message' => $message));
+                continue;
+            }
+
             $payload = array(
                 'idempotencyKey' => self::idempotency_key('convert', array($reservation->bc_reservation_id, $order_id)),
                 'correlationId' => self::correlation_id(),
@@ -266,10 +294,24 @@ class BC_SR_Reservation_Manager {
                 BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d reservation=%s SUCCESS', $order_id, $reservation->bc_reservation_id));
             } else {
                 $ok = false;
-                BC_SR_Database::enqueue_outbox('convert', $payload['idempotencyKey'], $payload, $payload['correlationId']);
+                $retryable = !empty($response['retryable']);
+
+                if ($retryable) {
+                    // Release the 'converting' claim back to 'reserved' so a
+                    // later attempt (outbox retry, or a fresh checkout) can
+                    // still pick it up - this is a transient failure, not a
+                    // definitive BC rejection.
+                    BC_SR_Database::update_reservation_status($reservation->id, 'reserved', $response['message'] ?? 'Convert failed, queued for retry.');
+                    BC_SR_Database::enqueue_outbox('convert', $payload['idempotencyKey'], $payload, $payload['correlationId']);
+                } else {
+                    // Terminal (e.g. STATE_TRANSITION_INVALID) - retrying the
+                    // identical payload can never succeed, so don't enqueue it.
+                    BC_SR_Database::update_reservation_status($reservation->id, 'manualReview', $response['message'] ?? 'Convert failed.');
+                }
+
                 BC_SR_Database::add_failure('convert', 'critical', $reservation->bc_reservation_id, $order_id, $payload, $response['message'] ?? 'Convert failed.');
-                BC_SR_Database::update_reservation_status($reservation->id, 'manualReview', $response['message'] ?? 'Convert failed.');
-                BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d reservation=%s FAILED message=%s', $order_id, $reservation->bc_reservation_id, $response['message'] ?? 'unknown'));
+                self::notify_conversion_failure($order, $reservation, $response);
+                BC_SR_Admin::trace(sprintf('convert_to_pending_order order_id=%d reservation=%s FAILED retryable=%s message=%s', $order_id, $reservation->bc_reservation_id, $retryable ? 'true' : 'false', $response['message'] ?? 'unknown'));
             }
         }
 
@@ -305,6 +347,54 @@ class BC_SR_Reservation_Manager {
         }
 
         return $reservations;
+    }
+
+    /**
+     * Distinct from the backorder notification - this fires when an order
+     * completed normally in WooCommerce but its BC reservation could NOT be
+     * converted to a pending sales order, meaning BC's inventory picture for
+     * this order is wrong until someone reconciles it manually. Conflating
+     * this with the backorder email would make a real failure look like a
+     * routine backorder.
+     */
+    private static function notify_conversion_failure($order, $reservation, $response) {
+        if (!$order instanceof WC_Order) {
+            return;
+        }
+
+        $recipients = BC_SR_Admin::get_backorder_notification_emails();
+        if (empty($recipients)) {
+            BC_SR_Admin::trace(sprintf('conversion-failure email order_id=%d SKIPPED: no valid recipient configured', $order->get_id()));
+            return;
+        }
+
+        $subject = sprintf(
+            /* translators: 1: site name, 2: order number */
+            __('[%1$s] CONVERSION FAILURE on order #%2$s - manual reconciliation required', 'bc-stock-reservation'),
+            get_bloginfo('name'),
+            $order->get_order_number()
+        );
+
+        $lines = array();
+        $lines[] = sprintf(__('Order #%s completed normally in WooCommerce, but its Business Central reservation could NOT be converted to a pending sales order.', 'bc-stock-reservation'), $order->get_order_number());
+        $lines[] = __('This order will not be reflected correctly in Business Central until manually reconciled.', 'bc-stock-reservation');
+        $lines[] = '';
+        $lines[] = sprintf(__('Reservation ID: %s', 'bc-stock-reservation'), $reservation->bc_reservation_id ?? 'n/a');
+        $lines[] = sprintf(__('Error: %s', 'bc-stock-reservation'), $response['message'] ?? 'Unknown error');
+        $lines[] = sprintf(__('Order admin link: %s', 'bc-stock-reservation'), $order->get_edit_order_url());
+        $lines[] = sprintf(__('Customer: %s', 'bc-stock-reservation'), $order->get_formatted_billing_full_name());
+        $lines[] = '';
+        $lines[] = __('See WooCommerce > BC Reservation Recovery for details.', 'bc-stock-reservation');
+        $body = implode("\n", $lines);
+
+        $sent = wp_mail($recipients, $subject, $body);
+        BC_SR_Admin::trace(sprintf(
+            'conversion-failure email order_id=%d reservation=%s %s to=%s',
+            $order->get_id(),
+            $reservation->bc_reservation_id ?? '',
+            $sent ? 'SENT' : 'FAILED',
+            implode(',', $recipients)
+        ));
     }
 
     public static function mark_manual_review_for_order($order_id, $reason) {
@@ -623,6 +713,10 @@ class BC_SR_Reservation_Manager {
             $response = self::api()->execute_outbox_operation($item->operation_type, $payload);
             if (!empty($response['success'])) {
                 BC_SR_Database::mark_outbox_done($item->id, $response);
+            } elseif (empty($response['retryable'])) {
+                // Terminal - BC has definitively rejected this, retrying the
+                // identical payload can never succeed.
+                BC_SR_Database::mark_outbox_failed($item->id, $response['message'] ?? 'Outbox operation failed permanently.');
             } else {
                 BC_SR_Database::mark_outbox_retry($item->id, $response['message'] ?? 'Outbox operation failed.', intval($item->retry_count) + 1);
             }
