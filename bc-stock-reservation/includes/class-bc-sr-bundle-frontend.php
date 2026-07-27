@@ -216,14 +216,13 @@ class BC_SR_Bundle_Frontend {
     public static function validate_bundle_add_to_cart($passed, $product_id, $quantity) {
         $bundle_code = get_post_meta($product_id, '_bc_bundle_code', true);
         if (!empty($bundle_code)) {
-            $submitted = (isset($_POST['bc_bundle_components']) && is_array($_POST['bc_bundle_components']))
-                ? $_POST['bc_bundle_components']
-                : array();
-
+            $api = new BC_SR_API_Client();
             $selected_options = array();
-            foreach ($submitted as $comp => $opt) {
-                if (!empty($opt)) {
-                    $selected_options[] = array('optionTitle' => sanitize_text_field($comp), 'itemNo' => sanitize_text_field($opt));
+            if (!empty($_POST['bc_bundle_components'])) {
+                foreach ($_POST['bc_bundle_components'] as $comp => $opt) {
+                    if (!empty($opt)) {
+                        $selected_options[] = array('optionTitle' => sanitize_text_field($comp), 'itemNo' => sanitize_text_field($opt));
+                    }
                 }
             }
 
@@ -242,9 +241,6 @@ class BC_SR_Bundle_Frontend {
                 wc_add_notice(__('Please select bundle options.', 'bc-stock-reservation'), 'error');
                 return false;
             }
-
-            // Re-validate stock on server
-            $api = new BC_SR_API_Client();
 
             $payload = array(
                 'bundleCode' => $bundle_code,
