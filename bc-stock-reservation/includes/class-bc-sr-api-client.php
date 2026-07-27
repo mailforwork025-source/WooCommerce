@@ -95,14 +95,32 @@ class BC_SR_API_Client {
         return $this->get_api_entity("bundleOptions?\$filter=bundleCode eq '{$bundle_code}'");
     }
 
+    /**
+     * On success, returns the raw decoded BC entity/list (never contains a
+     * top-level 'success' key, so callers can rely on that to distinguish
+     * failure from data - see below). On failure, returns a
+     * parse_response()-style error array: {success:false, errorCode,
+     * message, statusCode?, rawBody?} so callers can log the real reason
+     * instead of a bare false, matching what call_action() already gives
+     * for action calls.
+     */
     private function get_api_entity($entity_path) {
         if (!$this->is_configured()) {
-            return false;
+            return array(
+                'success' => false,
+                'errorCode' => 'CONFIGURATION_MISSING',
+                'message' => __('Business Central API is not configured.', 'bc-stock-reservation'),
+            );
         }
+
         $company_id = $this->company_id;
         $token = $this->get_access_token();
         if (!$token) {
-            return false;
+            return array(
+                'success' => false,
+                'errorCode' => 'AUTH_FAILED',
+                'message' => 'OAuth token request failed.',
+            );
         }
 
         $url = sprintf(
@@ -122,14 +140,33 @@ class BC_SR_API_Client {
         ));
 
         if (is_wp_error($response)) {
-            return false;
+            $wp_error_message = $response->get_error_message();
+            return array(
+                'success' => false,
+                'errorCode' => 'NETWORK_FAILURE',
+                'message' => $wp_error_message,
+                'wpErrorCode' => $response->get_error_code(),
+                'isTimeout' => (stripos($wp_error_message, 'timed out') !== false || stripos($wp_error_message, 'timeout') !== false),
+            );
         }
 
         $status = wp_remote_retrieve_response_code($response);
-        $body = json_decode(wp_remote_retrieve_body($response), true);
+        $raw = wp_remote_retrieve_body($response);
+        $body = json_decode($raw, true);
+        $raw_excerpt = $raw !== '' ? substr($raw, 0, 500) : '(empty response body)';
+
+        if ($status === 401 || $status === 403) {
+            return array('success' => false, 'errorCode' => 'AUTH_FAILED', 'message' => 'Business Central authentication failed.', 'statusCode' => $status, 'rawBody' => $raw_excerpt);
+        }
 
         if ($status >= 400) {
-            return false;
+            return array(
+                'success' => false,
+                'errorCode' => $body['error']['code'] ?? 'BC_ERROR_' . $status,
+                'message' => $body['error']['message'] ?? 'Business Central request failed.',
+                'statusCode' => $status,
+                'rawBody' => $raw_excerpt,
+            );
         }
 
         return $body['value'] ?? $body;

@@ -27,8 +27,21 @@ class BC_SR_Bundle_Sync {
         $api = new BC_SR_API_Client();
         $bundles = $api->get_bundle_list();
 
-        if (!is_array($bundles)) {
-            BC_SR_Database::add_failure('bundle_sync', 'warning', '', 0, array(), 'Bundle auto-sync could not fetch the bundle list from Business Central.');
+        // get_api_entity() now returns a {success:false, errorCode,
+        // message, statusCode?, rawBody?} array on failure instead of a
+        // bare false, so the real HTTP status/error/body can be logged
+        // here instead of a single generic string.
+        $is_failure = !is_array($bundles) || (isset($bundles['success']) && $bundles['success'] === false);
+        if ($is_failure) {
+            $detail = is_array($bundles) ? $bundles : array();
+            $message = sprintf(
+                'Bundle auto-sync could not fetch the bundle list from Business Central. errorCode=%s, statusCode=%s, message=%s%s',
+                $detail['errorCode'] ?? 'UNKNOWN',
+                $detail['statusCode'] ?? 'n/a',
+                $detail['message'] ?? 'no message',
+                isset($detail['rawBody']) ? ', rawBody=' . $detail['rawBody'] : ''
+            );
+            BC_SR_Database::add_failure('bundle_sync', 'warning', '', 0, $detail, $message);
             return false;
         }
 

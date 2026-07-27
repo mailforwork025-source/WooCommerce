@@ -31,6 +31,11 @@ class BC_SR_Bundle_Frontend {
         $api = new BC_SR_API_Client();
         $components = $api->get_bundle_components($bundle_code);
         $options = $api->get_bundle_options($bundle_code);
+        // Same {success:false, ...} error shape as $components - never treat
+        // it as a real options list further down.
+        if (is_array($options) && isset($options['success']) && $options['success'] === false) {
+            $options = false;
+        }
 
         // A configured bundle (bundle_code is set) that BC can't answer right
         // now must say so, not vanish - a silently-missing section looks like
@@ -38,7 +43,12 @@ class BC_SR_Bundle_Frontend {
         // misleading on a product the merchant explicitly marked as a bundle.
         // validate_bundle_add_to_cart() already blocks the actual purchase
         // when no components were selected, so this is display-only.
-        if (!$components || !is_array($components)) {
+        //
+        // get_api_entity() now returns a {success:false, ...} error array
+        // instead of a bare false on failure (so callers can log the real
+        // reason) - must be treated as unavailable here too, same as the
+        // old bare-false case.
+        if (!$components || !is_array($components) || (isset($components['success']) && $components['success'] === false)) {
             echo '<div class="bc-sr-bundle-options bc-sr-bundle-unavailable" style="margin-bottom:15px; padding:10px; border:1px solid #eee; background:#f9f9f9;">';
             echo '<p>' . esc_html__('Bundle configuration options are temporarily unavailable. Please contact us to complete this order, or try again shortly.', 'bc-stock-reservation') . '</p>';
             echo '</div>';
