@@ -216,19 +216,35 @@ class BC_SR_Bundle_Frontend {
     public static function validate_bundle_add_to_cart($passed, $product_id, $quantity) {
         $bundle_code = get_post_meta($product_id, '_bc_bundle_code', true);
         if (!empty($bundle_code)) {
-            if (empty($_POST['bc_bundle_components'])) {
-                wc_add_notice(__('Please select bundle options.', 'bc-stock-reservation'), 'error');
-                return false;
-            }
-            
-            // Re-validate stock on server
-            $api = new BC_SR_API_Client();
+            $submitted = (isset($_POST['bc_bundle_components']) && is_array($_POST['bc_bundle_components']))
+                ? $_POST['bc_bundle_components']
+                : array();
+
             $selected_options = array();
-            foreach ($_POST['bc_bundle_components'] as $comp => $opt) {
+            foreach ($submitted as $comp => $opt) {
                 if (!empty($opt)) {
                     $selected_options[] = array('optionTitle' => sanitize_text_field($comp), 'itemNo' => sanitize_text_field($opt));
                 }
             }
+
+            // The old check was empty($_POST['bc_bundle_components']), but
+            // the <select>'s default "Choose an option" has value="" - the
+            // browser still submits it, producing e.g. ['Color' => ''],
+            // which is a non-empty array and passes empty() as false. That
+            // let a fully-blank selection through to the availability call
+            // below with an empty options list, which BC answers with its
+            // "unconstrained" sentinel (9999999 available, success:true)
+            // instead of a real per-component result - so validation always
+            // passed regardless of whether anything was actually chosen.
+            // The real question is whether anything survived the blank
+            // filter above, not whether the raw POST array is non-empty.
+            if (empty($selected_options)) {
+                wc_add_notice(__('Please select bundle options.', 'bc-stock-reservation'), 'error');
+                return false;
+            }
+
+            // Re-validate stock on server
+            $api = new BC_SR_API_Client();
 
             $payload = array(
                 'bundleCode' => $bundle_code,
