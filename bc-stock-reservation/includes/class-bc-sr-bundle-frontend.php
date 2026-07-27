@@ -8,7 +8,14 @@ defined('ABSPATH') || exit;
 class BC_SR_Bundle_Frontend {
 
     public static function init() {
-        add_action('woocommerce_before_add_to_cart_form', array(__CLASS__, 'render_bundle_options'));
+        // Must be inside the <form class="cart"> (woocommerce_before_add_to_cart_form
+        // fires BEFORE the form tag opens) - otherwise these <select> fields
+        // are never part of the native Add to Cart submission at all. The
+        // AJAX availability/price checks read the selection directly via JS
+        // regardless of form placement, which is why the UI looked correct
+        // while the real POST silently carried no bc_bundle_components,
+        // making validate_bundle_add_to_cart() always see an empty selection.
+        add_action('woocommerce_before_add_to_cart_button', array(__CLASS__, 'render_bundle_options'));
         add_filter('woocommerce_add_to_cart_validation', array(__CLASS__, 'validate_bundle_add_to_cart'), 10, 3);
         add_filter('woocommerce_add_cart_item_data', array(__CLASS__, 'add_bundle_data_to_cart'), 10, 2);
         add_filter('woocommerce_get_item_data', array(__CLASS__, 'display_bundle_data_in_cart'), 10, 2);
