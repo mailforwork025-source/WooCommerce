@@ -43,7 +43,10 @@ class BC_SR_Reservation_Manager {
             if (!empty($cart_item['bc_bundle_components'])) {
                 foreach ($cart_item['bc_bundle_components'] as $comp => $opt) {
                     if (!empty($opt)) {
-                        $options[] = array('componentCode' => sanitize_text_field($comp), 'optionCode' => sanitize_text_field($opt));
+                        // Same optionTitle/itemNo correction as
+                        // get_availability_for_cart_item() above - ReserveBundle
+                        // parses these exact keys on the BC side.
+                        $options[] = array('optionTitle' => sanitize_text_field($comp), 'itemNo' => sanitize_text_field($opt));
                     }
                 }
             }
@@ -471,11 +474,19 @@ class BC_SR_Reservation_Manager {
         $bundle_code = get_post_meta($product_id, '_bc_bundle_code', true);
 
         if (!empty($bundle_code)) {
+            // Keys must be optionTitle/itemNo, not componentCode/optionCode -
+            // that's what GetBundleAvailability/ReserveBundle actually parse
+            // on the BC side (see ReservationManagement.Codeunit.al). The
+            // wrong keys here meant JObject.Get('optionTitle', ...) always
+            // failed to find a value, causing BC to error out on every real
+            // add-to-cart reservation for a bundle even though the exact
+            // same options list, built with the correct keys elsewhere in
+            // bundle-frontend.php's validation/AJAX paths, worked fine.
             $options = array();
             if (is_array($cart_item) && !empty($cart_item['bc_bundle_components'])) {
                 foreach ($cart_item['bc_bundle_components'] as $comp => $opt) {
                     if (!empty($opt)) {
-                        $options[] = array('componentCode' => sanitize_text_field($comp), 'optionCode' => sanitize_text_field($opt));
+                        $options[] = array('optionTitle' => sanitize_text_field($comp), 'itemNo' => sanitize_text_field($opt));
                     }
                 }
             }
