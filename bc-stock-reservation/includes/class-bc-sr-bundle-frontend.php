@@ -32,7 +32,16 @@ class BC_SR_Bundle_Frontend {
         $components = $api->get_bundle_components($bundle_code);
         $options = $api->get_bundle_options($bundle_code);
 
+        // A configured bundle (bundle_code is set) that BC can't answer right
+        // now must say so, not vanish - a silently-missing section looks like
+        // "this isn't a bundle" rather than "bundle data is down", which is
+        // misleading on a product the merchant explicitly marked as a bundle.
+        // validate_bundle_add_to_cart() already blocks the actual purchase
+        // when no components were selected, so this is display-only.
         if (!$components || !is_array($components)) {
+            echo '<div class="bc-sr-bundle-options bc-sr-bundle-unavailable" style="margin-bottom:15px; padding:10px; border:1px solid #eee; background:#f9f9f9;">';
+            echo '<p>' . esc_html__('Bundle configuration options are temporarily unavailable. Please contact us to complete this order, or try again shortly.', 'bc-stock-reservation') . '</p>';
+            echo '</div>';
             return;
         }
 
@@ -43,8 +52,11 @@ class BC_SR_Bundle_Frontend {
             echo '<div class="bc-sr-bundle-component">';
             echo '<label for="bc_component_' . esc_attr($component['componentCode']) . '"><strong>' . esc_html($component['description']) . '</strong></label><br/>';
             echo '<select name="bc_bundle_components[' . esc_attr($component['componentCode']) . ']" id="bc_component_' . esc_attr($component['componentCode']) . '" class="bc-sr-bundle-select">';
-            
-            if ($component['type'] === 'Optional') {
+
+            // No Required/Optional field exists on "Bundle Item Option" in BC
+            // today, so a missing type defaults to required - never let a
+            // mandatory selection look skippable.
+            if (isset($component['type']) && $component['type'] === 'Optional') {
                 echo '<option value="">' . esc_html__('None', 'bc-stock-reservation') . '</option>';
             } else {
                 echo '<option value="">' . esc_html__('Choose an option', 'bc-stock-reservation') . '</option>';
@@ -53,7 +65,7 @@ class BC_SR_Bundle_Frontend {
             if (is_array($options)) {
                 foreach ($options as $option) {
                     if ($option['componentCode'] === $component['componentCode']) {
-                        echo '<option value="' . esc_attr($option['optionCode']) . '">' . esc_html($option['description']) . '</option>';
+                        echo '<option value="' . esc_attr($option['optionCode']) . '" data-price="' . esc_attr($option['price'] ?? 0) . '">' . esc_html($option['description']) . '</option>';
                     }
                 }
             }
@@ -62,6 +74,10 @@ class BC_SR_Bundle_Frontend {
         }
 
         echo '<div class="bc-sr-bundle-availability-message"></div>';
+        // Sum-of-components roll-up: Bundle Header carries no price of its
+        // own in BC, each selected option's own Price is what's summed -
+        // see APIBundleOptions.Page.al on the BC side.
+        echo '<div class="bc-sr-bundle-price-total" style="margin:10px 0;font-weight:bold;"></div>';
         echo '</div>';
 
         // Add simple script to check availability via AJAX when dropdowns change
@@ -126,8 +142,27 @@ class BC_SR_Bundle_Frontend {
                     }
                 };
 
+                var currencySymbol = <?php echo wp_json_encode(get_woocommerce_currency_symbol()); ?>;
+
+                // Sum-of-components roll-up, computed client-side from the
+                // data-price already rendered on each <option> - no extra
+                // round-trip needed since price doesn't depend on stock.
+                var updateBundlePrice = function() {
+                    var total = 0;
+                    $('.bc-sr-bundle-select').each(function() {
+                        var selected = $(this).find('option:selected');
+                        total += parseFloat(selected.data('price')) || 0;
+                    });
+                    $('.bc-sr-bundle-price-total').text(
+                        <?php echo wp_json_encode(__('Selected configuration price: ', 'bc-stock-reservation')); ?>
+                        + currencySymbol + total.toFixed(2)
+                    );
+                };
+
                 $('.bc-sr-bundle-select').on('change', checkAvailability);
+                $('.bc-sr-bundle-select').on('change', updateBundlePrice);
                 checkAvailability(); // Initial check
+                updateBundlePrice(); // Initial total
             });
         </script>
         <?php

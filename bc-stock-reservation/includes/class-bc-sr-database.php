@@ -198,6 +198,9 @@ class BC_SR_Database {
         if (!wp_next_scheduled('bc_sr_confirm_sync_check')) {
             wp_schedule_event(time() + 180, 'every_five_minutes', 'bc_sr_confirm_sync_check');
         }
+        if (!wp_next_scheduled('bc_sr_sync_bundles')) {
+            wp_schedule_event(time() + 300, 'hourly', 'bc_sr_sync_bundles');
+        }
     }
 
     public static function table($table) {

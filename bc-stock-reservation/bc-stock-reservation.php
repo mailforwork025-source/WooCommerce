@@ -67,6 +67,7 @@ final class BC_Stock_Reservation {
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-checkout-handler.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-frontend.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-bundle-frontend.php';
+        require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-bundle-sync.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-delivery-frontend.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-admin.php';
         require_once BC_SR_PLUGIN_DIR . 'includes/class-bc-sr-ajax.php';
@@ -78,6 +79,10 @@ final class BC_Stock_Reservation {
         register_deactivation_hook(__FILE__, array('BC_SR_Database', 'deactivate'));
 
         add_action('admin_init', array('BC_SR_Database', 'maybe_upgrade'));
+        // Self-heals missing cron events (e.g. bc_sr_sync_bundles added after
+        // this plugin was already active) without requiring a deactivate/
+        // reactivate cycle - each call is a cheap wp_next_scheduled() guard.
+        add_action('admin_init', array('BC_SR_Database', 'schedule_cron'));
         add_action('before_woocommerce_init', array($this, 'declare_wc_compatibility'));
         add_action('plugins_loaded', array($this, 'on_plugins_loaded'));
         add_action('init', array('BC_SR_Session', 'init'));
@@ -106,6 +111,7 @@ final class BC_Stock_Reservation {
         BC_SR_Admin::init();
         BC_SR_Frontend::init();
         BC_SR_Bundle_Frontend::init();
+        BC_SR_Bundle_Sync::init();
         BC_SR_Delivery_Frontend::init();
         BC_SR_Session::init();
         BC_SR_Ajax::init();

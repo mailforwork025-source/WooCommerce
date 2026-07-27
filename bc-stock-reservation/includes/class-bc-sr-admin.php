@@ -95,7 +95,13 @@ class BC_SR_Admin {
         }
 
         if (isset($_POST['bc_bundle_code'])) {
-            update_post_meta($post_id, '_bc_bundle_code', sanitize_text_field($_POST['bc_bundle_code']));
+            $code = sanitize_text_field($_POST['bc_bundle_code']);
+            update_post_meta($post_id, '_bc_bundle_code', $code);
+            // Marks this product as manually configured so BC_SR_Bundle_Sync's
+            // scheduled auto-sync never overwrites it, even if a later BC
+            // bundle list also happens to match this product's SKU. Blank
+            // code = admin explicitly cleared it, which is also an override.
+            update_post_meta($post_id, '_bc_bundle_code_source', 'manual');
         }
     }
 
@@ -265,6 +271,35 @@ class BC_SR_Admin {
                 <input type="hidden" name="action" value="bc_sr_save_secret" />
                 <input type="password" name="bc_sr_client_secret_new" class="regular-text" autocomplete="new-password" placeholder="<?php esc_attr_e('New client secret', 'bc-stock-reservation'); ?>" />
                 <?php submit_button(__('Rotate Secret', 'bc-stock-reservation'), 'secondary', 'submit', false); ?>
+            </form>
+
+            <hr>
+            <h2><?php esc_html_e('Bundle Auto-Sync', 'bc-stock-reservation'); ?></h2>
+            <?php if (isset($_GET['bundle_sync']) && $_GET['bundle_sync'] === 'ok') : ?>
+                <div class="notice notice-success">
+                    <p><?php printf(
+                        /* translators: 1: matched count, 2: unmatched count, 3: skipped-manual count */
+                        esc_html__('Sync complete: %1$d matched, %2$d unmatched (no product with that SKU), %3$d skipped (manually overridden).', 'bc-stock-reservation'),
+                        intval($_GET['matched'] ?? 0),
+                        intval($_GET['unmatched'] ?? 0),
+                        intval($_GET['skipped_manual'] ?? 0)
+                    ); ?></p>
+                </div>
+            <?php elseif (isset($_GET['bundle_sync']) && $_GET['bundle_sync'] === 'failed') : ?>
+                <div class="notice notice-error"><p><?php esc_html_e('Bundle sync failed - could not fetch the bundle list from Business Central. Check API configuration above.', 'bc-stock-reservation'); ?></p></div>
+            <?php endif; ?>
+            <p>
+                <?php
+                $last_run = get_option('bc_sr_bundle_sync_last_run', '');
+                echo $last_run
+                    ? esc_html(sprintf(__('Last run: %s', 'bc-stock-reservation'), $last_run))
+                    : esc_html__('Never run yet. Runs automatically every hour, or trigger it now:', 'bc-stock-reservation');
+                ?>
+            </p>
+            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+                <?php wp_nonce_field('bc_sr_sync_bundles_now'); ?>
+                <input type="hidden" name="action" value="bc_sr_sync_bundles_now" />
+                <?php submit_button(__('Sync Bundles Now', 'bc-stock-reservation'), 'secondary', 'submit', false); ?>
             </form>
         </div>
         <?php

@@ -78,6 +78,15 @@ class BC_SR_API_Client {
         return $this->get_api_entity("bundles('{$bundle_code}')");
     }
 
+    /**
+     * Full bundle list for the auto-sync job (BC_SR_Bundle_Sync) to match
+     * against WooCommerce products by SKU - unlike get_bundle(), this is
+     * unfiltered so it returns every bundle BC currently has.
+     */
+    public function get_bundle_list() {
+        return $this->get_api_entity('bundles');
+    }
+
     public function get_bundle_components($bundle_code) {
         return $this->get_api_entity("bundleComponents?\$filter=bundleCode eq '{$bundle_code}'");
     }

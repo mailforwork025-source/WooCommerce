@@ -20,7 +20,12 @@ class BC_SR_Delivery_Frontend {
             return;
         }
 
-        $item_no = get_post_meta($product->get_id(), '_bc_item_no', true);
+        // Same _bc_item_no -> _sku fallback chain as
+        // BC_SR_Reservation_Manager::get_bc_mapping() - _bc_item_no is never
+        // actually written anywhere in this codebase, so without this
+        // fallback every normal SKU-mapped product silently got skipped here.
+        $mapping = BC_SR_Reservation_Manager::get_bc_mapping($product->get_id());
+        $item_no = $mapping['item_no'];
         $bundle_code = get_post_meta($product->get_id(), '_bc_bundle_code', true);
 
         if (empty($item_no) && empty($bundle_code)) {
@@ -30,9 +35,16 @@ class BC_SR_Delivery_Frontend {
         $is_bundle = !empty($bundle_code);
         $request_item_no = $is_bundle ? $bundle_code : $item_no;
 
-        echo '<div class="bc-sr-delivery-estimate-container" style="margin-bottom:15px; padding:10px; border:1px solid #eee; background:#f9f9f9;">';
+        // Starts hidden - only shown once a successful response arrives (see
+        // JS below). fpp-delivery-time already renders a static delivery
+        // line on every product page; this box is a supplementary live
+        // estimate, not a replacement, so it must never show a "Calculating"
+        // / "Temporarily unavailable" state that looks broken next to it or
+        // flashes and vanishes. If BC never responds successfully, this
+        // box simply never appears and the static line stands alone.
+        echo '<div class="bc-sr-delivery-estimate-container" style="display:none; margin-bottom:15px; padding:10px; border:1px solid #eee; background:#f9f9f9;">';
         echo '<strong>' . esc_html__('Estimated Delivery:', 'bc-stock-reservation') . '</strong> ';
-        echo '<span class="bc-sr-delivery-estimate-text">' . esc_html__('Calculating...', 'bc-stock-reservation') . '</span>';
+        echo '<span class="bc-sr-delivery-estimate-text"></span>';
         echo '</div>';
 
         ?>
@@ -54,7 +66,10 @@ class BC_SR_Delivery_Frontend {
                         });
                     }
 
-                    $('.bc-sr-delivery-estimate-text').html('<em>Calculating...</em>');
+                    // Stay hidden while in flight - no "Calculating..." flash.
+                    // The static fpp-delivery-time line is already visible
+                    // elsewhere on the page throughout.
+                    $('.bc-sr-delivery-estimate-container').hide();
 
                     $.post('<?php echo admin_url('admin-ajax.php'); ?>', {
                         action: 'bc_sr_get_delivery_timeline',
@@ -65,12 +80,12 @@ class BC_SR_Delivery_Frontend {
                     }, function(response) {
                         if (response.success && response.data.deliveryDays !== undefined) {
                             var days = parseInt(response.data.deliveryDays, 10);
-                            $('.bc-sr-delivery-estimate-text').html(days + ' Business Days');
-                        } else {
-                            $('.bc-sr-delivery-estimate-text').html('Temporarily unavailable');
+                            $('.bc-sr-delivery-estimate-text').text(days + ' Business Days');
+                            $('.bc-sr-delivery-estimate-container').show();
                         }
+                        // On failure: leave hidden, static line already covers it.
                     }).fail(function() {
-                        $('.bc-sr-delivery-estimate-text').html('Temporarily unavailable');
+                        // Network/AJAX failure: leave hidden, same reasoning.
                     });
                 };
 
