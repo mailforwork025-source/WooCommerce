@@ -62,6 +62,21 @@ class BC_SR_Frontend {
             return;
         }
 
+        // Bundle products are handled entirely by
+        // BC_SR_Bundle_Frontend::render_bundle_options() and its AJAX
+        // availability check, which knows which component options the
+        // customer actually selected. This generic single-item path has no
+        // visibility into that selection, so calling it for a bundle sends
+        // an empty options array to GetBundleAvailability - BC's codeunit
+        // then returns its internal "not yet constrained by any component"
+        // sentinel (9999999) untouched, as a normal success response. That
+        // surfaced as "9,999,999 available now" directly contradicting the
+        // bundle box's own "Color is out of stock" message. Bundles must
+        // defer to that box entirely rather than run this path at all.
+        if (!empty(get_post_meta($product->get_id(), '_bc_bundle_code', true))) {
+            return;
+        }
+
         $cart_item = array(
             'product_id' => $product->get_parent_id() ?: $product->get_id(),
             'variation_id' => $product->is_type('variation') ? $product->get_id() : 0,
