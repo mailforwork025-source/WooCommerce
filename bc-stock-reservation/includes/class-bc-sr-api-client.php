@@ -71,7 +71,7 @@ class BC_SR_API_Client {
     }
 
     public function get_delivery_timeline($payload) {
-        return $this->call_action('CalculateDelivery', $payload, 1, $this->delivery_service_name);
+        return $this->call_action('CalculateDelivery', $payload, 1);
     }
 
     public function get_bundle($bundle_code) {
