@@ -17,6 +17,13 @@ class BC_SR_Bundle_Frontend {
         // making validate_bundle_add_to_cart() always see an empty selection.
         add_action('woocommerce_before_add_to_cart_button', array(__CLASS__, 'render_bundle_options'));
         add_filter('woocommerce_add_to_cart_validation', array(__CLASS__, 'validate_bundle_add_to_cart'), 10, 3);
+        // BC_SR_Cart_Handler::on_add_to_cart() now skips bundle products
+        // entirely, so this is the sole place a bundle actually gets
+        // reserved - mirrors on_add_to_cart()'s own pattern exactly, reusing
+        // the same reserve_cart_item()/store_session_line_state() normal
+        // items use, so the reservation countdown, checkout conversion, and
+        // backorder notice all behave identically for both.
+        add_action('woocommerce_add_to_cart', array(__CLASS__, 'on_bundle_add_to_cart'), 10, 6);
         add_filter('woocommerce_add_cart_item_data', array(__CLASS__, 'add_bundle_data_to_cart'), 10, 2);
         add_filter('woocommerce_get_item_data', array(__CLASS__, 'display_bundle_data_in_cart'), 10, 2);
         add_action('woocommerce_checkout_create_order_line_item', array(__CLASS__, 'add_bundle_data_to_order'), 10, 4);
@@ -273,6 +280,46 @@ class BC_SR_Bundle_Frontend {
             }
         }
         return $passed;
+    }
+
+    /**
+     * The actual BC reservation for a bundle line item - mirrors
+     * BC_SR_Cart_Handler::on_add_to_cart() exactly (same hook, same
+     * signature, same reserve_cart_item()/store_session_line_state()
+     * calls), since that generic handler now returns immediately for any
+     * product carrying _bc_bundle_code. reserve_cart_item() already branches
+     * on _bc_bundle_code internally and calls reserve_bundle() with the
+     * correct optionTitle/itemNo schema, so no bundle-specific payload
+     * building is needed here - this only owns invoking it and handling
+     * the result the same way a normal item's reservation would be.
+     */
+    public static function on_bundle_add_to_cart($cart_item_key, $product_id, $quantity, $variation_id, $variation, $cart_item_data) {
+        $bundle_code = get_post_meta($product_id, '_bc_bundle_code', true);
+        if (empty($bundle_code)) {
+            return;
+        }
+
+        $cart_item = WC()->cart ? WC()->cart->get_cart_item($cart_item_key) : null;
+        if (!$cart_item) {
+            $cart_item = array_merge($cart_item_data, array(
+                'product_id' => $product_id,
+                'variation_id' => $variation_id,
+                'variation' => $variation,
+            ));
+        }
+
+        $result = BC_SR_Reservation_Manager::reserve_cart_item($cart_item_key, $cart_item, $quantity);
+        if (empty($result['success'])) {
+            WC()->cart->remove_cart_item($cart_item_key);
+            if (!empty($result['cap_exceeded'])) {
+                BC_SR_Cart_Handler::add_backorder_cap_notice();
+            } else {
+                wc_add_notice($result['message'] ?? __('Unable to reserve stock.', 'bc-stock-reservation'), 'error');
+            }
+            return;
+        }
+
+        BC_SR_Cart_Handler::store_session_line_state($cart_item_key, $result);
     }
 
     public static function add_bundle_data_to_cart($cart_item_data, $product_id) {

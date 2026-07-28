@@ -80,6 +80,19 @@ class BC_SR_Cart_Handler {
     }
 
     public static function validate_add_to_cart($passed, $product_id, $quantity, $variation_id = 0, $variations = array()) {
+        // Bundle products are validated entirely by
+        // BC_SR_Bundle_Frontend::validate_bundle_add_to_cart() (a separate
+        // filter callback on this same hook). This single-item logic must
+        // never run for them: get_bc_mapping()'s _sku fallback resolves a
+        // bundle product's own SKU (set equal to its Bundle Code by the
+        // auto-sync) as a non-empty "item_no", which used to let bundle
+        // products silently fall through the empty($mapping['item_no'])
+        // guard below and into single-item availability logic they were
+        // never designed for.
+        if (!empty(get_post_meta($product_id, '_bc_bundle_code', true))) {
+            return $passed;
+        }
+
         if (get_option('bc_sr_enable_reservations', 'yes') !== 'yes') {
             return $passed;
         }
@@ -149,6 +162,16 @@ class BC_SR_Cart_Handler {
     }
 
     public static function on_add_to_cart($cart_item_key, $product_id, $quantity, $variation_id, $variation, $cart_item_data) {
+        // Bundle products are reserved entirely by
+        // BC_SR_Bundle_Frontend::on_bundle_add_to_cart(), hooked on this
+        // same woocommerce_add_to_cart action - it calls the same
+        // reserve_cart_item()/store_session_line_state() this function
+        // uses, so returning here doesn't skip reservation for bundles,
+        // it just avoids this generic path reserving them a second time.
+        if (!empty(get_post_meta($product_id, '_bc_bundle_code', true))) {
+            return;
+        }
+
         $cart_item = WC()->cart ? WC()->cart->get_cart_item($cart_item_key) : null;
         if (!$cart_item) {
             $cart_item = array(
@@ -266,7 +289,10 @@ class BC_SR_Cart_Handler {
      * depending on the active theme/WP version and should be spot-checked
      * in a real browser render.
      */
-    private static function add_backorder_cap_notice() {
+    // Public so BC_SR_Bundle_Frontend::on_bundle_add_to_cart() can reuse the
+    // exact same cap-exceeded notice instead of duplicating it - pure
+    // visibility change, behavior is untouched.
+    public static function add_backorder_cap_notice() {
         wc_add_notice(
             sprintf(
                 '%s <a href="%s" class="button" target="_blank" rel="noopener">%s</a>',
@@ -278,7 +304,12 @@ class BC_SR_Cart_Handler {
         );
     }
 
-    private static function store_session_line_state($cart_item_key, $result) {
+    // Public so BC_SR_Bundle_Frontend::on_bundle_add_to_cart() can store a
+    // bundle reservation's session/cart-item state identically to how a
+    // normal item's does - same countdown, checkout-conversion, and
+    // backorder-notice behavior for both, with zero duplicated logic.
+    // Pure visibility change, behavior is untouched.
+    public static function store_session_line_state($cart_item_key, $result) {
         if (!WC()->session) {
             return;
         }
