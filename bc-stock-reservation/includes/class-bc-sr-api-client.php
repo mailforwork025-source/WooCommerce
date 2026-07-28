@@ -71,7 +71,7 @@ class BC_SR_API_Client {
     }
 
     public function get_delivery_timeline($payload) {
-        return $this->call_action('CalculateDelivery', $payload, 1);
+        return $this->call_action('CalculateDelivery', $payload, 1, $this->delivery_service_name);
     }
 
     public function get_bundle($bundle_code) {
@@ -273,7 +273,7 @@ class BC_SR_API_Client {
         );
     }
 
-    private function call_action($action, $payload, $max_attempts = 3) {
+    private function call_action($action, $payload, $max_attempts = 3, $service_name = null) {
         if (!$this->is_configured()) {
             return array(
                 'success' => false,
@@ -284,7 +284,7 @@ class BC_SR_API_Client {
         }
 
         $correlation_id = $payload['CorrelationId'] ?? $payload['correlationId'] ?? wp_generate_uuid4();
-        $url = $this->get_action_url($action);
+        $url = $this->get_action_url($action, $service_name);
 
         // TEMPORARY DEBUG - remove once the GetAvailability 404 is diagnosed.
         if (defined('WP_DEBUG') && WP_DEBUG) {
@@ -338,7 +338,7 @@ class BC_SR_API_Client {
         );
     }
 
-    private function get_action_url($action) {
+    private function get_action_url($action, $service_name = null) {
         $company_param = $this->company_name
             ? $this->company_name
             : $this->company_id;
@@ -347,7 +347,7 @@ class BC_SR_API_Client {
             'https://api.businesscentral.dynamics.com/v2.0/%s/%s/ODataV4/%s_%s?company=%s',
             rawurlencode($this->tenant_id),
             rawurlencode($this->environment),
-            rawurlencode($this->service_name),
+            rawurlencode($service_name ?? $this->service_name),
             rawurlencode($action),
             rawurlencode($company_param)
         );
