@@ -80,20 +80,19 @@ class BC_SR_Cart_Handler {
     }
 
     public static function validate_add_to_cart($passed, $product_id, $quantity, $variation_id = 0, $variations = array()) {
-        // Bundle products are validated entirely by
-        // BC_SR_Bundle_Frontend::validate_bundle_add_to_cart() (a separate
-        // filter callback on this same hook). This single-item logic must
-        // never run for them: get_bc_mapping()'s _sku fallback resolves a
-        // bundle product's own SKU (set equal to its Bundle Code by the
-        // auto-sync) as a non-empty "item_no", which used to let bundle
-        // products silently fall through the empty($mapping['item_no'])
-        // guard below and into single-item availability logic they were
-        // never designed for.
-        if (!empty(get_post_meta($product_id, '_bc_bundle_code', true))) {
+        if (get_option('bc_sr_enable_reservations', 'yes') !== 'yes') {
             return $passed;
         }
 
-        if (get_option('bc_sr_enable_reservations', 'yes') !== 'yes') {
+        // Bundle products are validated entirely by
+        // BC_SR_Bundle_Frontend::validate_bundle_add_to_cart() which
+        // knows the customer's selected component options and calls
+        // GetBundleAvailability with the correct optionTitle/itemNo
+        // schema.  Running this generic single-item path for a bundle
+        // product would call GetAvailability with the bundle's own
+        // product ID (which has no single-item BC mapping), producing
+        // a spurious "no property optionTitle" 400 error.
+        if (!empty(get_post_meta($product_id, '_bc_bundle_code', true))) {
             return $passed;
         }
 
@@ -129,6 +128,14 @@ class BC_SR_Cart_Handler {
 
     public static function validate_update_cart($passed, $cart_item_key, $values, $quantity) {
         if (get_option('bc_sr_enable_reservations', 'yes') !== 'yes' || !$passed) {
+            return $passed;
+        }
+
+        // Same bundle guard as validate_add_to_cart() — bundle
+        // quantity updates go through reserve_cart_item()'s own
+        // bundle branch, not this generic single-item path.
+        $update_product_id = $values['product_id'] ?? 0;
+        if ($update_product_id && !empty(get_post_meta($update_product_id, '_bc_bundle_code', true))) {
             return $passed;
         }
 
