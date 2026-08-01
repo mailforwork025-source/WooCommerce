@@ -33,6 +33,10 @@ class BC_SR_Bundle_Frontend {
     }
 
     public static function render_bundle_options() {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return;
+        }
+
         global $product;
         if (!$product) {
             return;
@@ -194,6 +198,10 @@ class BC_SR_Bundle_Frontend {
     }
 
     public static function ajax_check_bundle_availability() {
+        if (!BCSR_ENABLE_BUNDLES) {
+            wp_send_json_error(array('message' => 'Bundle products are currently disabled.'));
+        }
+
         $bundle_code = isset($_POST['bundle_code']) ? sanitize_text_field($_POST['bundle_code']) : '';
         $options_json = isset($_POST['options']) ? wp_unslash($_POST['options']) : '[]';
 
@@ -222,6 +230,10 @@ class BC_SR_Bundle_Frontend {
     }
 
     public static function validate_bundle_add_to_cart($passed, $product_id, $quantity) {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return $passed;
+        }
+
         $bundle_code = get_post_meta($product_id, '_bc_bundle_code', true);
         if (!empty($bundle_code)) {
             $api = new BC_SR_API_Client();
@@ -295,6 +307,10 @@ class BC_SR_Bundle_Frontend {
      * the result the same way a normal item's reservation would be.
      */
     public static function on_bundle_add_to_cart($cart_item_key, $product_id, $quantity, $variation_id, $variation, $cart_item_data) {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return;
+        }
+
         $bundle_code = get_post_meta($product_id, '_bc_bundle_code', true);
         if (empty($bundle_code)) {
             return;
@@ -324,6 +340,10 @@ class BC_SR_Bundle_Frontend {
     }
 
     public static function add_bundle_data_to_cart($cart_item_data, $product_id) {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return $cart_item_data;
+        }
+
         if (isset($_POST['bc_bundle_components'])) {
             $cart_item_data['bc_bundle_components'] = array_map('sanitize_text_field', $_POST['bc_bundle_components']);
             $cart_item_data['bc_bundle_code'] = get_post_meta($product_id, '_bc_bundle_code', true);
@@ -376,7 +396,7 @@ class BC_SR_Bundle_Frontend {
      * at all - the bundle's own base price still applies.
      */
     public static function calculate_bundle_component_price_addon($bundle_code, $selected_components) {
-        if (empty($bundle_code) || empty($selected_components)) {
+        if (!BCSR_ENABLE_BUNDLES || empty($bundle_code) || empty($selected_components)) {
             return 0.0;
         }
 
@@ -407,6 +427,10 @@ class BC_SR_Bundle_Frontend {
      * component markup.
      */
     public static function adjust_bundle_cart_item_prices($cart) {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return;
+        }
+
         if (!is_a($cart, 'WC_Cart')) {
             return;
         }
@@ -427,6 +451,10 @@ class BC_SR_Bundle_Frontend {
     }
 
     public static function display_bundle_data_in_cart($item_data, $cart_item) {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return $item_data;
+        }
+
         if (isset($cart_item['bc_bundle_components'])) {
             foreach ($cart_item['bc_bundle_components'] as $component => $option) {
                 if (!empty($option)) {
@@ -442,6 +470,10 @@ class BC_SR_Bundle_Frontend {
     }
 
     public static function add_bundle_data_to_order($item, $cart_item_key, $values, $order) {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return;
+        }
+
         if (isset($values['bc_bundle_components'])) {
             foreach ($values['bc_bundle_components'] as $component => $option) {
                 if (!empty($option)) {

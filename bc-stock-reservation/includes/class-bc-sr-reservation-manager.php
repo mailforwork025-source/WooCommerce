@@ -23,7 +23,16 @@ class BC_SR_Reservation_Manager {
         }
 
         $bundle_code = get_post_meta($cart_item['product_id'], '_bc_bundle_code', true);
-        
+
+        // Feature flag: when bundles are disabled, skip reservation for
+        // bundle products entirely (same "nothing to do" result the
+        // site-wide reservations-disabled check above returns) rather than
+        // falling through to the single-item branch below, which has no
+        // valid item_no for a bundle product.
+        if (!empty($bundle_code) && !BCSR_ENABLE_BUNDLES) {
+            return array('success' => true, 'skipped' => true);
+        }
+
         if (!empty($bundle_code)) {
             $availability = self::get_availability_for_cart_item($cart_item);
             if ($availability === false) {
@@ -472,6 +481,15 @@ class BC_SR_Reservation_Manager {
     public static function get_availability_for_cart_item($cart_item, $bypass_cache = false) {
         $product_id = is_array($cart_item) ? intval($cart_item['product_id'] ?? 0) : intval($cart_item);
         $bundle_code = get_post_meta($product_id, '_bc_bundle_code', true);
+
+        // Feature flag: when bundles are disabled, treat a bundle product as
+        // not BC-managed at all (same null "no mapping" signal used below
+        // for a product with no item_no) rather than falling through to the
+        // single-item branch, which would try to treat the bundle's own
+        // code as an item number and fail confusingly.
+        if (!empty($bundle_code) && !BCSR_ENABLE_BUNDLES) {
+            return null;
+        }
 
         if (!empty($bundle_code)) {
             // Keys must be optionTitle/itemNo, not componentCode/optionCode -

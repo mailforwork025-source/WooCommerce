@@ -60,6 +60,10 @@ class BC_SR_Admin {
      * BC Bundle Integration Meta Box
      */
     public static function add_bundle_meta_box() {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return;
+        }
+
         add_meta_box(
             'bc_sr_bundle_meta_box',
             __('Business Central Bundle', 'bc-stock-reservation'),
@@ -71,6 +75,10 @@ class BC_SR_Admin {
     }
 
     public static function render_bundle_meta_box($post) {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return;
+        }
+
         $bundle_code = get_post_meta($post->ID, '_bc_bundle_code', true);
         wp_nonce_field('bc_sr_save_bundle', 'bc_sr_bundle_nonce');
         ?>
@@ -84,6 +92,10 @@ class BC_SR_Admin {
     }
 
     public static function save_bundle_meta_box($post_id) {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return;
+        }
+
         if (!isset($_POST['bc_sr_bundle_nonce']) || !wp_verify_nonce($_POST['bc_sr_bundle_nonce'], 'bc_sr_save_bundle')) {
             return;
         }
@@ -273,6 +285,7 @@ class BC_SR_Admin {
                 <?php submit_button(__('Rotate Secret', 'bc-stock-reservation'), 'secondary', 'submit', false); ?>
             </form>
 
+            <?php if (BCSR_ENABLE_BUNDLES) : ?>
             <hr>
             <h2><?php esc_html_e('Bundle Auto-Sync', 'bc-stock-reservation'); ?></h2>
             <?php if (isset($_GET['bundle_sync']) && $_GET['bundle_sync'] === 'ok') : ?>
@@ -287,6 +300,8 @@ class BC_SR_Admin {
                 </div>
             <?php elseif (isset($_GET['bundle_sync']) && $_GET['bundle_sync'] === 'failed') : ?>
                 <div class="notice notice-error"><p><?php esc_html_e('Bundle sync failed - could not fetch the bundle list from Business Central. Check API configuration above.', 'bc-stock-reservation'); ?></p></div>
+            <?php elseif (isset($_GET['bundle_sync']) && $_GET['bundle_sync'] === 'disabled') : ?>
+                <div class="notice notice-warning"><p><?php esc_html_e('Bundle products are currently disabled on this environment (BCSR_ENABLE_BUNDLES is false).', 'bc-stock-reservation'); ?></p></div>
             <?php endif; ?>
             <p>
                 <?php
@@ -301,6 +316,7 @@ class BC_SR_Admin {
                 <input type="hidden" name="action" value="bc_sr_sync_bundles_now" />
                 <?php submit_button(__('Sync Bundles Now', 'bc-stock-reservation'), 'secondary', 'submit', false); ?>
             </form>
+            <?php endif; ?>
         </div>
         <?php
     }

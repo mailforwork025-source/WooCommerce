@@ -71,6 +71,13 @@ class BC_SR_API_Client {
     }
 
     public function get_delivery_timeline($payload) {
+        if (!BCSR_ENABLE_VARIABLE_TIMELINE) {
+            return array(
+                'success' => false,
+                'errorCode' => 'FEATURE_DISABLED',
+                'message' => 'Variable delivery timeline is currently disabled.',
+            );
+        }
         return $this->call_action('CalculateDelivery', $payload, 1);
     }
 

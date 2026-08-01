@@ -15,6 +15,10 @@ class BC_SR_Delivery_Frontend {
     }
 
     public static function render_delivery_estimate() {
+        if (!BCSR_ENABLE_VARIABLE_TIMELINE) {
+            return;
+        }
+
         global $product;
         if (!$product) {
             return;
@@ -103,6 +107,10 @@ class BC_SR_Delivery_Frontend {
     }
 
     public static function ajax_get_delivery_timeline() {
+        if (!BCSR_ENABLE_VARIABLE_TIMELINE) {
+            wp_send_json_error(array('message' => 'Variable delivery timeline is currently disabled.'));
+        }
+
         $item_no = isset($_POST['item_no']) ? sanitize_text_field($_POST['item_no']) : '';
         $quantity = isset($_POST['quantity']) ? floatval($_POST['quantity']) : 1;
         $is_bundle = !empty($_POST['is_bundle']);

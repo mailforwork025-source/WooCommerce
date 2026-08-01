@@ -21,9 +21,16 @@ class BC_SR_Bundle_Sync {
     }
 
     /**
-     * @return array{matched:int, skipped_manual:int, unmatched:int}|false False if BC couldn't be reached.
+     * @return array{matched:int, skipped_manual:int, unmatched:int}|array{disabled:true}|false
+     *         {disabled:true} if the bundles feature flag is off (checked
+     *         first, before any BC API call); false if BC couldn't be
+     *         reached.
      */
     public static function sync_bundles() {
+        if (!BCSR_ENABLE_BUNDLES) {
+            return array('disabled' => true);
+        }
+
         $api = new BC_SR_API_Client();
         $bundles = $api->get_bundle_list();
 
@@ -82,14 +89,18 @@ class BC_SR_Bundle_Sync {
         check_admin_referer('bc_sr_sync_bundles_now');
 
         $result = self::sync_bundles();
-        $redirect_args = $result === false
-            ? array('bundle_sync' => 'failed')
-            : array(
+        if ($result === false) {
+            $redirect_args = array('bundle_sync' => 'failed');
+        } elseif (!empty($result['disabled'])) {
+            $redirect_args = array('bundle_sync' => 'disabled');
+        } else {
+            $redirect_args = array(
                 'bundle_sync' => 'ok',
                 'matched' => $result['matched'],
                 'unmatched' => $result['unmatched'],
                 'skipped_manual' => $result['skipped_manual'],
             );
+        }
 
         wp_safe_redirect(add_query_arg($redirect_args, admin_url('admin.php?page=bc-stock-reservation')));
         exit;

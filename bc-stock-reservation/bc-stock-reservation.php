@@ -41,6 +41,22 @@ define('BC_SR_PLUGIN_FILE', __FILE__);
 define('BC_SR_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('BC_SR_PLUGIN_URL', plugin_dir_url(__FILE__));
 
+/**
+ * Feature flags for Bundle Products and Variable Delivery Timeline.
+ *
+ * Defined only if not already set, so an environment can override these in
+ * its own wp-config.php (e.g. `define('BCSR_ENABLE_BUNDLES', true);` on the
+ * BC-published sandbox) without the plugin code itself ever differing
+ * between environments - the same plugin ships everywhere, only the
+ * environment config decides what's active.
+ */
+if (!defined('BCSR_ENABLE_BUNDLES')) {
+    define('BCSR_ENABLE_BUNDLES', false);
+}
+if (!defined('BCSR_ENABLE_VARIABLE_TIMELINE')) {
+    define('BCSR_ENABLE_VARIABLE_TIMELINE', false);
+}
+
 final class BC_Stock_Reservation {
 
     private static $instance = null;
