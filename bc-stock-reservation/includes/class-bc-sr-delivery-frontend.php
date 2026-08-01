@@ -128,7 +128,26 @@ class BC_SR_Delivery_Frontend {
                 'estimatedDeliveryDate' => sanitize_text_field($result['estimatedDeliveryDate'])
             ));
         } else {
-            wp_send_json_error(array('message' => 'Delivery calculation failed.'));
+            // Previously discarded the real CalculateDelivery response and
+            // returned a bare "Delivery calculation failed." with nothing
+            // logged - this is a supplementary/non-blocking estimate (the
+            // static fpp-delivery-time line always covers the customer), so
+            // 'warning' rather than 'critical', but a silent BC failure here
+            // still needs to be visible in the Failure Queue to diagnose.
+            BC_SR_Database::add_failure(
+                'bc_delivery_timeline_failed',
+                'warning',
+                $item_no,
+                0,
+                array('request' => $payload, 'bc_response' => $result),
+                BC_SR_Reservation_Manager::describe_bc_error($result, 'CalculateDelivery failed or was unreachable')
+            );
+
+            $message = 'Delivery calculation failed.';
+            if (defined('WP_DEBUG') && WP_DEBUG) {
+                $message .= ' ' . BC_SR_Reservation_Manager::describe_bc_error($result, 'CalculateDelivery failed');
+            }
+            wp_send_json_error(array('message' => $message));
         }
     }
 }

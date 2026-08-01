@@ -25,6 +25,7 @@ class BC_SR_Bundle_Frontend {
         // backorder notice all behave identically for both.
         add_action('woocommerce_add_to_cart', array(__CLASS__, 'on_bundle_add_to_cart'), 10, 6);
         add_filter('woocommerce_add_cart_item_data', array(__CLASS__, 'add_bundle_data_to_cart'), 10, 2);
+        add_action('woocommerce_before_calculate_totals', array(__CLASS__, 'adjust_bundle_cart_item_prices'), 10, 1);
         add_filter('woocommerce_get_item_data', array(__CLASS__, 'display_bundle_data_in_cart'), 10, 2);
         add_action('woocommerce_checkout_create_order_line_item', array(__CLASS__, 'add_bundle_data_to_order'), 10, 4);
         add_action('wp_ajax_bc_sr_check_bundle_availability', array(__CLASS__, 'ajax_check_bundle_availability'));
@@ -326,8 +327,103 @@ class BC_SR_Bundle_Frontend {
         if (isset($_POST['bc_bundle_components'])) {
             $cart_item_data['bc_bundle_components'] = array_map('sanitize_text_field', $_POST['bc_bundle_components']);
             $cart_item_data['bc_bundle_code'] = get_post_meta($product_id, '_bc_bundle_code', true);
+
+            // Snapshot the bundle's own price now, before
+            // adjust_bundle_cart_item_prices() ever mutates the cart item's
+            // product object. woocommerce_before_calculate_totals fires
+            // multiple times per request, and each pass reads this snapshot
+            // rather than the (possibly already-adjusted) live product
+            // price - that's what keeps the recalculation idempotent instead
+            // of compounding the component add-on on every pass.
+            $product = wc_get_product($product_id);
+            $cart_item_data['bc_bundle_base_price'] = $product ? (float) $product->get_price() : 0.0;
         }
         return $cart_item_data;
+    }
+
+    /**
+     * BC bundleOptions carries each option's price (same field the product
+     * page's data-price attribute and client-side "Selected configuration
+     * price" total already read) - this is the server-side source of truth
+     * for that same number, fetched fresh via the API rather than trusted
+     * from the client. Cached briefly because woocommerce_before_calculate_totals
+     * fires repeatedly per page load (cart, checkout, AJAX cart updates) and
+     * option prices don't change minute-to-minute.
+     */
+    private static function get_cached_bundle_options($bundle_code) {
+        $cache_key = 'bc_sr_bundle_opts_' . md5($bundle_code);
+        $cached = get_transient($cache_key);
+        if (false !== $cached) {
+            return $cached;
+        }
+
+        $api = new BC_SR_API_Client();
+        $options = $api->get_bundle_options($bundle_code);
+        if (!is_array($options) || (isset($options['success']) && $options['success'] === false)) {
+            $options = array();
+        }
+
+        set_transient($cache_key, $options, 300);
+        return $options;
+    }
+
+    /**
+     * Sums the real price of each selected component option, matching the
+     * same componentCode/optionCode pairs used to render the price on each
+     * <option> in render_bundle_options(). Returns 0.0 (not the base price)
+     * for anything that fails to resolve, so a transient BC failure degrades
+     * to "no markup" rather than blocking the cart from calculating totals
+     * at all - the bundle's own base price still applies.
+     */
+    public static function calculate_bundle_component_price_addon($bundle_code, $selected_components) {
+        if (empty($bundle_code) || empty($selected_components)) {
+            return 0.0;
+        }
+
+        $options = self::get_cached_bundle_options($bundle_code);
+        $addon = 0.0;
+
+        foreach ($selected_components as $component_code => $option_code) {
+            if (empty($option_code)) {
+                continue;
+            }
+            foreach ($options as $option) {
+                if (($option['componentCode'] ?? null) === $component_code && ($option['optionCode'] ?? null) === $option_code) {
+                    $addon += (float) ($option['price'] ?? 0);
+                    break;
+                }
+            }
+        }
+
+        return $addon;
+    }
+
+    /**
+     * Applies base_price + sum(selected component prices) to every bundle
+     * cart item, recalculated from scratch on every call - never "add to
+     * whatever set_price() already holds" - so repeated
+     * woocommerce_before_calculate_totals firings within the same request
+     * (cart page, checkout, AJAX totals refresh) can't compound the
+     * component markup.
+     */
+    public static function adjust_bundle_cart_item_prices($cart) {
+        if (!is_a($cart, 'WC_Cart')) {
+            return;
+        }
+
+        foreach ($cart->get_cart() as $cart_item) {
+            if (empty($cart_item['bc_bundle_code']) || empty($cart_item['bc_bundle_components']) || !isset($cart_item['data'])) {
+                continue;
+            }
+
+            $base_price = isset($cart_item['bc_bundle_base_price'])
+                ? (float) $cart_item['bc_bundle_base_price']
+                : (float) $cart_item['data']->get_price();
+
+            $addon = self::calculate_bundle_component_price_addon($cart_item['bc_bundle_code'], $cart_item['bc_bundle_components']);
+
+            $cart_item['data']->set_price($base_price + $addon);
+        }
     }
 
     public static function display_bundle_data_in_cart($item_data, $cart_item) {

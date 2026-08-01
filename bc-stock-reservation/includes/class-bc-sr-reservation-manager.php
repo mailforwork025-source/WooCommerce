@@ -690,7 +690,11 @@ class BC_SR_Reservation_Manager {
      * error vs a malformed body vs an explicit BC error code/message,
      * instead of a generic placeholder.
      */
-    private static function describe_bc_error($error, $fallback_message) {
+    // Public so other frontend handlers (e.g. BC_SR_Delivery_Frontend) can
+    // format their own failed BC responses into the same one-line
+    // errorCode/httpStatus/message diagnostic string used here, instead of
+    // each caller reinventing it.
+    public static function describe_bc_error($error, $fallback_message) {
         if (empty($error)) {
             return $fallback_message . ' (no error detail captured).';
         }
