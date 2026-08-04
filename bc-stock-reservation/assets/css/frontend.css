@@ -64,3 +64,58 @@
     padding: 6px 8px;
     box-sizing: border-box;
 }
+
+.bundle-option-label {
+    font-weight: 600;
+    margin: 0 0 8px;
+}
+
+.bc-sr-bundle-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.bc-sr-bundle-pill {
+    padding: 8px 16px;
+    border: 1px solid #ccc;
+    background: #fff;
+    color: #333;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1.4;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.bc-sr-bundle-pill:hover {
+    border-color: #999;
+}
+
+.bc-sr-bundle-pill--selected {
+    border-color: #000;
+    background: #000;
+    color: #fff;
+}
+
+.bc-sr-bundle-pills--error .bc-sr-bundle-pill {
+    border-color: #dc3232;
+}
+
+.bc-sr-bundle-pill--swatch {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid #ccc;
+}
+
+.bc-sr-bundle-pill--swatch:hover {
+    border-color: #999;
+}
+
+.bc-sr-bundle-pill--swatch.bc-sr-bundle-pill--selected {
+    border-color: #000;
+    background-clip: padding-box;
+    box-shadow: 0 0 0 2px #000;
+}

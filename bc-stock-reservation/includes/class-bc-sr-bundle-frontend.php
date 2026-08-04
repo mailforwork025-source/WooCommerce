@@ -32,6 +32,31 @@ class BC_SR_Bundle_Frontend {
         add_action('wp_ajax_nopriv_bc_sr_check_bundle_availability', array(__CLASS__, 'ajax_check_bundle_availability'));
     }
 
+    /**
+     * Components whose description matches this get swatch-rendered options
+     * instead of text pills - name-based, since BC has no dedicated
+     * "is this a color component" flag.
+     */
+    private static function is_color_component($description) {
+        return (bool) preg_match('/color|colour/i', (string) $description);
+    }
+
+    /**
+     * BC's "Color Hex Code" field is free text, so validate before trusting
+     * it as CSS - returns a normalized "#rrggbb" or '' if empty/invalid,
+     * which callers treat as "fall back to a text pill for this option".
+     */
+    private static function normalize_color_hex($hex) {
+        $hex = trim((string) $hex);
+        if ($hex === '') {
+            return '';
+        }
+        if ($hex[0] !== '#') {
+            $hex = '#' . $hex;
+        }
+        return preg_match('/^#[0-9a-f]{6}$/i', $hex) ? $hex : '';
+    }
+
     public static function render_bundle_options() {
         if (!BCSR_ENABLE_BUNDLES) {
             return;
@@ -78,28 +103,60 @@ class BC_SR_Bundle_Frontend {
         echo '<h3>' . esc_html__('Bundle Configuration', 'bc-stock-reservation') . '</h3>';
 
         foreach ($components as $component) {
+            $is_optional = isset($component['type']) && $component['type'] === 'Optional';
+            $is_color = self::is_color_component($component['description']);
+            $component_options = array();
+            if (is_array($options)) {
+                foreach ($options as $option) {
+                    if ($option['componentCode'] === $component['componentCode']) {
+                        $component_options[] = $option;
+                    }
+                }
+            }
+
             echo '<div class="bc-sr-bundle-component">';
-            echo '<label for="bc_component_' . esc_attr($component['componentCode']) . '"><strong>' . esc_html($component['description']) . '</strong></label><br/>';
-            echo '<select name="bc_bundle_components[' . esc_attr($component['componentCode']) . ']" id="bc_component_' . esc_attr($component['componentCode']) . '" class="bc-sr-bundle-select">';
+            echo '<p class="bundle-option-label">' . esc_html($component['description']) . '</p>';
+
+            // Hidden <select> stays the single source of truth for the
+            // existing name="bc_bundle_components[...]" contract that
+            // checkAvailability(), validate_bundle_add_to_cart() and
+            // adjust_bundle_cart_item_prices() all key off of - the pills
+            // below only ever drive this element's value/change event,
+            // never replace the underlying data.
+            echo '<select name="bc_bundle_components[' . esc_attr($component['componentCode']) . ']" id="bc_component_' . esc_attr($component['componentCode']) . '" class="bc-sr-bundle-select" style="display:none;">';
 
             // No Required/Optional field exists on "Bundle Item Option" in BC
             // today, so a missing type defaults to required - never let a
             // mandatory selection look skippable.
-            if (isset($component['type']) && $component['type'] === 'Optional') {
+            if ($is_optional) {
                 echo '<option value="">' . esc_html__('None', 'bc-stock-reservation') . '</option>';
             } else {
                 echo '<option value="">' . esc_html__('Choose an option', 'bc-stock-reservation') . '</option>';
             }
 
-            if (is_array($options)) {
-                foreach ($options as $option) {
-                    if ($option['componentCode'] === $component['componentCode']) {
-                        echo '<option value="' . esc_attr($option['optionCode']) . '" data-price="' . esc_attr($option['price'] ?? 0) . '">' . esc_html($option['description']) . '</option>';
-                    }
-                }
+            foreach ($component_options as $option) {
+                echo '<option value="' . esc_attr($option['optionCode']) . '" data-price="' . esc_attr($option['price'] ?? 0) . '">' . esc_html($option['description']) . '</option>';
             }
             echo '</select>';
-            echo '</div><br/>';
+
+            echo '<div class="bc-sr-bundle-pills" data-component="' . esc_attr($component['componentCode']) . '">';
+            if ($is_optional) {
+                echo '<button type="button" class="bc-sr-bundle-pill" data-value="">' . esc_html__('None', 'bc-stock-reservation') . '</button>';
+            }
+            foreach ($component_options as $option) {
+                $hex = $is_color ? self::normalize_color_hex($option['colorHex'] ?? '') : '';
+                if ($hex) {
+                    // Swatch degrades to a plain text pill per-option (not
+                    // per-component) whenever this specific option's hex is
+                    // missing/invalid, so an incomplete BC data entry doesn't
+                    // make the whole "Color" group unusable.
+                    echo '<button type="button" class="bc-sr-bundle-pill bc-sr-bundle-pill--swatch" data-value="' . esc_attr($option['optionCode']) . '" style="background-color:' . esc_attr($hex) . ';" title="' . esc_attr($option['description']) . '" aria-label="' . esc_attr($option['description']) . '"></button>';
+                } else {
+                    echo '<button type="button" class="bc-sr-bundle-pill" data-value="' . esc_attr($option['optionCode']) . '">' . esc_html($option['description']) . '</button>';
+                }
+            }
+            echo '</div>';
+            echo '</div>';
         }
 
         echo '<div class="bc-sr-bundle-availability-message"></div>';
@@ -120,6 +177,7 @@ class BC_SR_Bundle_Frontend {
 
                     // Reset styling
                     $('.bc-sr-bundle-select').css('border-color', '');
+                    $('.bc-sr-bundle-pills').removeClass('bc-sr-bundle-pills--error');
 
                     $('.bc-sr-bundle-select').each(function() {
                         var compCode = $(this).attr('name').match(/\[(.*?)\]/)[1];
@@ -150,8 +208,9 @@ class BC_SR_Bundle_Frontend {
                                         $.each(response.data.componentsAvailability, function(i, comp) {
                                             if (comp.availableQtyBase <= 0) {
                                                 outOfStockComps.push(comp.optionTitle);
-                                                // Highlight dropdown
+                                                // Highlight dropdown + its pill group
                                                 $('select[name="bc_bundle_components[' + comp.optionTitle + ']"]').css('border-color', 'red');
+                                                $('.bc-sr-bundle-pills[data-component="' + comp.optionTitle + '"]').addClass('bc-sr-bundle-pills--error');
                                             }
                                         });
                                         if (outOfStockComps.length > 0) {
@@ -187,6 +246,21 @@ class BC_SR_Bundle_Frontend {
                         + currencySymbol + total.toFixed(2)
                     );
                 };
+
+                // Pills only drive the hidden <select>'s value - triggering
+                // 'change' on it is what actually feeds checkAvailability()
+                // and updateBundlePrice(), so no other logic needed here.
+                $('.bc-sr-bundle-pills').on('click', '.bc-sr-bundle-pill', function() {
+                    var $pill = $(this);
+                    var $group = $pill.closest('.bc-sr-bundle-pills');
+                    var compCode = $group.data('component');
+                    var $select = $('#bc_component_' + compCode);
+
+                    $group.find('.bc-sr-bundle-pill').removeClass('bc-sr-bundle-pill--selected');
+                    $pill.addClass('bc-sr-bundle-pill--selected');
+
+                    $select.val($pill.data('value')).trigger('change');
+                });
 
                 $('.bc-sr-bundle-select').on('change', checkAvailability);
                 $('.bc-sr-bundle-select').on('change', updateBundlePrice);
