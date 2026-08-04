@@ -145,14 +145,25 @@ class BC_SR_Bundle_Frontend {
             }
             foreach ($component_options as $option) {
                 $hex = $is_color ? self::normalize_color_hex($option['colorHex'] ?? '') : '';
+                // "Display Label" is purely cosmetic (pill/swatch text) - the
+                // <option>/<select> above still carries "Item Description"
+                // untouched, so nothing that reads the hidden select (price
+                // roll-up, cart line item name, order meta) is affected.
+                $label = trim((string) ($option['displayLabel'] ?? ''));
+                if ($label === '') {
+                    $label = $option['description'];
+                }
+                $image_url = esc_url_raw((string) ($option['imageUrl'] ?? ''));
+                $image_attr = $image_url ? ' data-image="' . esc_attr($image_url) . '"' : '';
+
                 if ($hex) {
                     // Swatch degrades to a plain text pill per-option (not
                     // per-component) whenever this specific option's hex is
                     // missing/invalid, so an incomplete BC data entry doesn't
                     // make the whole "Color" group unusable.
-                    echo '<button type="button" class="bc-sr-bundle-pill bc-sr-bundle-pill--swatch" data-value="' . esc_attr($option['optionCode']) . '" style="background-color:' . esc_attr($hex) . ';" title="' . esc_attr($option['description']) . '" aria-label="' . esc_attr($option['description']) . '"></button>';
+                    echo '<button type="button" class="bc-sr-bundle-pill bc-sr-bundle-pill--swatch" data-value="' . esc_attr($option['optionCode']) . '"' . $image_attr . ' style="background-color:' . esc_attr($hex) . ';" title="' . esc_attr($label) . '" aria-label="' . esc_attr($label) . '"></button>';
                 } else {
-                    echo '<button type="button" class="bc-sr-bundle-pill" data-value="' . esc_attr($option['optionCode']) . '">' . esc_html($option['description']) . '</button>';
+                    echo '<button type="button" class="bc-sr-bundle-pill" data-value="' . esc_attr($option['optionCode']) . '"' . $image_attr . '>' . esc_html($label) . '</button>';
                 }
             }
             echo '</div>';
@@ -247,6 +258,35 @@ class BC_SR_Bundle_Frontend {
                     );
                 };
 
+                // Captured once at page load, before any pill click can
+                // change it - the fallback target whenever a clicked option
+                // has no data-image, so the photo reverts to the bundle's
+                // original rather than staying on the last-selected option's.
+                // Targets this theme's actual Flexslider gallery
+                // (#slider.flexslider .slides li), not WooCommerce's default
+                // .woocommerce-product-gallery__wrapper markup, which this
+                // theme's single-product.php doesn't use.
+                var $mainImage = $('#slider.flexslider .slides li').first().find('img');
+                var originalImageSrc = $mainImage.attr('src');
+                var originalImageHref = $mainImage.closest('a').attr('href');
+
+                // Swaps the main gallery image to the clicked option's
+                // data-image, or back to the original image if it doesn't
+                // have one. A plain src swap is enough here - #slider's
+                // slides are width:100%/height:auto with no itemWidth set
+                // (only #carousel's thumb nav uses one), so Flexslider isn't
+                // caching fixed dimensions that would need a
+                // .flexslider('resize') call after the swap.
+                var swapProductImage = function(imageUrl) {
+                    var targetSrc = imageUrl || originalImageSrc;
+                    var targetHref = imageUrl || originalImageHref;
+                    if (!$mainImage.length || !targetSrc) {
+                        return;
+                    }
+                    $mainImage.attr('src', targetSrc).removeAttr('srcset').removeAttr('sizes');
+                    $mainImage.closest('a').attr('href', targetHref);
+                };
+
                 // Pills only drive the hidden <select>'s value - triggering
                 // 'change' on it is what actually feeds checkAvailability()
                 // and updateBundlePrice(), so no other logic needed here.
@@ -260,6 +300,7 @@ class BC_SR_Bundle_Frontend {
                     $pill.addClass('bc-sr-bundle-pill--selected');
 
                     $select.val($pill.data('value')).trigger('change');
+                    swapProductImage($pill.data('image'));
                 });
 
                 $('.bc-sr-bundle-select').on('change', checkAvailability);
