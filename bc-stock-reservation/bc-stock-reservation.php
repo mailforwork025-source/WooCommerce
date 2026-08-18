@@ -3,7 +3,7 @@
  * Plugin Name: BC Stock Reservation
  * Plugin URI: https://example.com/bc-stock-reservation
  * Description: Stock hold and cart reservation for WooCommerce with Microsoft Dynamics 365 Business Central integration. Works alongside existing BC sync without modifying it.
- * Version: 1.0.3
+ * Version: 1.1.0
  * Author: Bornov Engineering
  * Author URI: https://example.com
  * Requires at least: 6.0
@@ -14,6 +14,15 @@
  * Text Domain: bc-stock-reservation
  *
  * == Changelog ==
+ *
+ * = 1.1.0 - 2026-08-18 =
+ * * Reconciles this repo with the version actually deployed to Sandbox -
+ *   the two had drifted (combination-blocking-rule frontend, hex/image
+ *   priority fix, auto-select-single-option, stock-quantity sync from
+ *   BC, and several content/bugfixes were live but never committed).
+ * * Add: Bundle Image Mapping frontend wiring - swaps the main product
+ *   image based on the customer's full selection across "Affects Image"
+ *   option groups, alongside the existing per-option swatch image.
  *
  * = 1.0.3 - 2026-07-16 =
  * * Fix: checkout hook logging now gated behind WP_DEBUG to prevent
@@ -36,7 +45,7 @@
 
 defined('ABSPATH') || exit;
 
-define('BC_SR_VERSION', '1.0.3');
+define('BC_SR_VERSION', '1.1.0');
 define('BC_SR_PLUGIN_FILE', __FILE__);
 define('BC_SR_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('BC_SR_PLUGIN_URL', plugin_dir_url(__FILE__));

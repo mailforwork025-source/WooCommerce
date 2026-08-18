@@ -103,6 +103,43 @@ class BC_SR_API_Client {
     }
 
     /**
+     * One row per combination-blocking rule (the "target" side: which
+     * component/option gets disabled, plus that rule's own Image URL) -
+     * correlates with get_bundle_combination_lines() by serialNo.
+     */
+    public function get_bundle_combination_headers($bundle_code) {
+        return $this->get_api_entity("bundleCombinationHeaders?\$filter=bundleCode eq '{$bundle_code}'");
+    }
+
+    /**
+     * Condition lines for combination-blocking rules - a rule's serialNo can
+     * have any number of lines, ALL of which must match current selections
+     * for that rule's disabledOption to be blocked.
+     */
+    public function get_bundle_combination_lines($bundle_code) {
+        return $this->get_api_entity("bundleCombinationLines?\$filter=bundleCode eq '{$bundle_code}'");
+    }
+
+    /**
+     * One row per image-mapping rule (Image URL to show, keyed by serialNo) -
+     * distinct from get_bundle_combination_headers(): this table never
+     * blocks a component, it exists purely to drive the main product image.
+     * Correlates with get_bundle_image_mapping_lines() by serialNo.
+     */
+    public function get_bundle_image_mapping_headers($bundle_code) {
+        return $this->get_api_entity("bundleImageMappingHeaders?\$filter=bundleCode eq '{$bundle_code}'");
+    }
+
+    /**
+     * Condition lines for image-mapping rules - a rule's serialNo can have
+     * any number of lines, ALL of which must match current selections for
+     * that rule's imageUrl to apply.
+     */
+    public function get_bundle_image_mapping_lines($bundle_code) {
+        return $this->get_api_entity("bundleImageMappingLines?\$filter=bundleCode eq '{$bundle_code}'");
+    }
+
+    /**
      * On success, returns the raw decoded BC entity/list (never contains a
      * top-level 'success' key, so callers can rely on that to distinguish
      * failure from data - see below). On failure, returns a

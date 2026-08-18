@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 class BC_SR_Cart_Handler {
 
-    const BACKORDER_CAP_CONTACT_URL = 'https://woocommerce-1517602-5873961.cloudwaysapps.com/contact/';
+    const BACKORDER_CAP_CONTACT_URL = 'https://wa.me/+97143288500';
 
     /**
      * Re-entrancy guard for on_quantity_update()'s revert-on-failure path.
@@ -250,14 +250,19 @@ class BC_SR_Cart_Handler {
             return $availability;
         }
 
+        // Only ever adjust ['class'] here - ['availability'] was already set
+        // by get_availability_text() (filtered via filter_availability_text()
+        // below, which already returns the correct human-readable string for
+        // every one of these three states). Overwriting it with a raw status
+        // keyword ('onbackorder'/'instock'/'outofstock') here destroyed that
+        // text - any caller reading $product->get_availability()['availability']
+        // for display (e.g. the theme's stock.php) got the keyword instead of
+        // words a customer can read.
         if ((float) $data['available_qty'] > 0) {
-            $availability['availability'] = 'instock';
             $availability['class'] = 'in-stock';
         } elseif (BC_SR_Reservation_Manager::backorders_allowed($data)) {
-            $availability['availability'] = 'onbackorder';
             $availability['class'] = 'available-on-backorder';
         } else {
-            $availability['availability'] = 'outofstock';
             $availability['class'] = 'out-of-stock';
         }
 
@@ -302,10 +307,10 @@ class BC_SR_Cart_Handler {
     public static function add_backorder_cap_notice() {
         wc_add_notice(
             sprintf(
-                '%s <a href="%s" class="button" target="_blank" rel="noopener">%s</a>',
-                esc_html__('This quantity exceeds what we can currently offer on backorder.', 'bc-stock-reservation'),
-                esc_url(self::BACKORDER_CAP_CONTACT_URL),
-                esc_html__('Contact Us', 'bc-stock-reservation')
+                /* translators: %1$s: opening <a> tag to the WhatsApp contact link, %2$s: closing </a> tag. */
+                esc_html__( 'For Larger Quantities, Please Contact Us %1$sContact Us%2$s.', 'bc-stock-reservation' ),
+                '<a href="' . esc_url(self::BACKORDER_CAP_CONTACT_URL) . '" class="button" target="_blank" rel="noopener">',
+                '</a>'
             ),
             'error'
         );

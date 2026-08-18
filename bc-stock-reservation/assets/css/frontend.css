@@ -73,7 +73,7 @@
 .bc-sr-bundle-pills {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
 }
 
 .bc-sr-bundle-pill {
@@ -103,11 +103,21 @@
 }
 
 .bc-sr-bundle-pill--swatch {
-    width: 32px;
-    height: 32px;
+    width: 72px;
+    height: 72px;
     padding: 0;
-    border-radius: 50%;
+    border-radius: 4px;
     border: 2px solid #ccc;
+    background-size: cover;
+    background-position: center;
+    overflow: hidden;
+}
+
+.bc-sr-bundle-pill--swatch img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
 .bc-sr-bundle-pill--swatch:hover {
@@ -117,5 +127,24 @@
 .bc-sr-bundle-pill--swatch.bc-sr-bundle-pill--selected {
     border-color: #000;
     background-clip: padding-box;
-    box-shadow: 0 0 0 2px #000;
+    box-shadow: 0 0 0 3px #000;
+}
+
+/* Placed after --selected so it wins visually if a pill is ever both
+   (shouldn't happen - evaluateCombinationRules() clears --selected on the
+   option it blocks - but this keeps "blocked" reading as blocked either way). */
+.bc-sr-bundle-pill--blocked,
+.bc-sr-bundle-pill--blocked.bc-sr-bundle-pill--selected,
+.bc-sr-bundle-pill--swatch.bc-sr-bundle-pill--blocked {
+    opacity: 0.35;
+    cursor: not-allowed;
+    border-color: #ddd;
+    background-color: #f0f0f0;
+    color: #999;
+    box-shadow: none;
+}
+
+.bc-sr-bundle-pill--blocked:hover,
+.bc-sr-bundle-pill--swatch.bc-sr-bundle-pill--blocked:hover {
+    border-color: #ddd;
 }

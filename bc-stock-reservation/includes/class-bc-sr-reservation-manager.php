@@ -147,8 +147,31 @@ class BC_SR_Reservation_Manager {
             }
         }
 
+        // Hard-fail before ever persisting anything if BC reported success
+        // but didn't actually give us a reservation ID to key the local row
+        // on. Letting an empty ID reach upsert_reservation() is what caused
+        // the original bundle-reservation bug: get_reservation_by_bc_id('')
+        // can never find a prior empty-ID row (its own `if (!$id) return
+        // null;` guard treats an empty string as "nothing to look up", not
+        // "look up the empty string"), so every subsequent empty-ID response
+        // hits a fresh INSERT and collides with whatever empty-ID row got
+        // there first - a permanent landmine, not a transient one. Failing
+        // here, before persistence, closes that off for any future cause of
+        // a missing reservationId, not just the one already fixed in BC.
+        if (empty($response['reservationId'])) {
+            BC_SR_Database::add_failure(
+                'reserve_missing_reservation_id',
+                'critical',
+                $mapping['item_no'],
+                0,
+                array_merge($payload, array('bc_response' => $response)),
+                'BC reported success but returned no reservationId - refusing to persist a reservation with no ID.'
+            );
+            return array('success' => false, 'message' => __('Unable to save the reservation, please try again.', 'bc-stock-reservation'));
+        }
+
         $reservation_id = BC_SR_Database::upsert_reservation(array(
-            'bc_reservation_id' => sanitize_text_field($response['reservationId'] ?? ''),
+            'bc_reservation_id' => sanitize_text_field($response['reservationId']),
             'session_id' => $session_id,
             'customer_id' => BC_SR_Session::get_customer_id(),
             'cart_hash' => self::cart_hash(),
@@ -609,11 +632,21 @@ class BC_SR_Reservation_Manager {
             ? 'notify'
             : 'no';
 
+        // BC's real available quantity - a factual sync, independent of the
+        // reservation/backorder decision above (that toggle governs
+        // purchasability when stock is depleted; this is just "how much is
+        // there"). Read straight from this response rather than round-
+        // tripping through $product->get_stock_quantity() after
+        // set_stock_quantity() below, so "is there real stock right now"
+        // always reflects BC's current number, not whatever was last saved.
+        $desired_stock_quantity = wc_stock_amount(
+            isset($availability_data['available_qty']) ? (float) $availability_data['available_qty'] : 0
+        );
+
         // Real stock on hand always means "instock" regardless of the
         // backorder decision - only fall through to backorder/outofstock
         // once native stock is actually depleted.
-        $stock_quantity = $product->get_stock_quantity();
-        $has_real_stock = $stock_quantity !== null && $stock_quantity > 0;
+        $has_real_stock = $desired_stock_quantity > 0;
         $desired_stock_status = $has_real_stock
             ? 'instock'
             : ($desired_backorders === 'no' ? 'outofstock' : 'onbackorder');
@@ -627,6 +660,11 @@ class BC_SR_Reservation_Manager {
 
         if ($product->get_stock_status('edit') !== $desired_stock_status) {
             $product->set_stock_status($desired_stock_status);
+            $needs_save = true;
+        }
+
+        if ((float) $product->get_stock_quantity('edit') != $desired_stock_quantity) {
+            $product->set_stock_quantity($desired_stock_quantity);
             $needs_save = true;
         }
 
