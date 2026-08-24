@@ -1,0 +1,1136 @@
+/* ==========================================================================
+   FLOWSTAY WORKSTATION - PIXEL-MATCH RESTYLE
+   Target:    https://furniturepeople.com/product/flowstay-workstation/
+   Reference: https://workspace.ae/workstations/ace-series-cluster-of-2x-face-to-face-workstation
+              (measured via getComputedStyle at 1519px viewport, desktop only)
+
+   STYLE ONLY. No selectors that carry WooCommerce/bundle-plugin logic are
+   renamed, removed, or restructured - every rule below targets the classes
+   already present in the Flowstay DOM (bc-sr-bundle-pill, single_add_to_cart_button,
+   qty input, etc.) so variation switching, price recalculation and
+   add-to-cart behaviour are untouched.
+
+   All values are copied verbatim from computed styles on the reference page.
+   Where the reference used a fractional px value produced by its 0.8125rem
+   (13px) base with a 1.4 line-height (e.g. 10.4px, 6.5px, 18.2px), that exact
+   fractional value is kept rather than rounded, since the reference itself
+   renders those fractions.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   0. FONT - reverted to the theme's own original font family per explicit
+   request ("revert the font style back to old one, only font style means
+   font family") - every other restyle change (colors, sizes, spacing,
+   layout) is untouched. --ref-font drives every font-family declaration
+   in this file via var(), so changing it here alone reverts the typeface
+   everywhere without touching the dozens of individual rules that
+   reference it. "DIN 2014" is the theme's own self-hosted font (see
+   assets/css/fonts.css's @font-face rules) - the Google Fonts Raleway
+   import used previously is removed since nothing here still needs it.
+   -------------------------------------------------------------------------- */
+:root{
+  --ref-font: 'DIN 2014', sans-serif;
+  --ref-text: #212529;          /* body text */
+  --ref-text-strong: #1d1d1d;   /* headings, nav links */
+  --ref-text-muted: #484848;    /* labels, description, price sub-text */
+  --ref-bg: #ffffff;            /* page background */
+  --ref-border-neutral: #e3e3e3;/* input borders */
+  --ref-border-selected: #414141; /* 2px accent border on selected controls */
+  --ref-border-hover: rgba(160,160,160,.25); /* hover/preview border on swatches+pills */
+  --ref-accent: #000000;        /* Add to cart button background - back to old black style */
+  --ref-accent-hover: #2b2b2b;  /* Add to cart hover background */
+  --ref-disabled: #5a5a5a;      /* dulled black for non-clickable buttons */
+  --ref-price: #000000;
+}
+
+/* --------------------------------------------------------------------------
+   1. GLOBAL TYPE / PAGE BACKGROUND
+   Reference body: font-size 13px, line-height 18.2px (1.4), color #212529,
+   background #fafafa. Target currently sets "DIN 2014" 16px/24px on #ffffff.
+   -------------------------------------------------------------------------- */
+body{
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  line-height: 18.2px !important;
+  color: var(--ref-text) !important;
+  background-color: var(--ref-bg) !important;
+}
+
+/* --------------------------------------------------------------------------
+   2. TOP NAVIGATION
+   Reference nav links: 15px / 700 / #1d1d1d / normal case, no letter-spacing.
+   Target nav links currently: 14px / 600 / #727272.
+   -------------------------------------------------------------------------- */
+header nav a,
+.site-header nav a,
+#header nav a{
+  font-family: var(--ref-font) !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  color: var(--ref-text-strong) !important;
+}
+
+/* --------------------------------------------------------------------------
+   3. PAGE / GRID CONTAINER WIDTH
+   Reference .container: max-width 1450px, padding 0 15px.
+   Target .container currently: max-width 1320px.
+   -------------------------------------------------------------------------- */
+.container{
+  max-width: 1450px !important;
+}
+
+/* Reference splits image : info at roughly a 40:60 ratio inside the content
+   row (col-md-4 / col-md-6 out of a 12-col grid, sidebar excluded). Applied
+   to the existing flex row without altering its markup or gap.
+   Mobile-first: this 40:60 split, and the row itself, had NO breakpoint at
+   all until this fix - unconditional flex-basis/max-width applied at every
+   viewport width, squeezing the product image and the entire info column
+   (title, options, Add to Cart) into fixed fractional widths on phones,
+   which is what broke the whole page layout there. Below 768px both
+   columns now stack full-width instead.
+   flex-wrap is explicitly forced back to nowrap at 768px+: 40% + 60% sums
+   to exactly 100% with zero margin for the parent's own padding/border or
+   any sub-pixel rounding, so leaving "wrap" on unconditionally (the first
+   version of this fix did) was enough on its own to push the row onto two
+   lines even on desktop - stacking the image above the info column
+   instead of beside it, which is the opposite of what this section is
+   for. */
+/* Full width on desktop, per explicit request - the theme's own
+   ".max-width" utility (max-width:1420px, margin:0 auto) is a sitewide
+   class also used on unrelated sections (nav, footer, other page blocks),
+   so it's overridden here scoped to ".chair-detail.max-width" - the
+   compound selector requires BOTH classes on the same element, which only
+   ever matches this product row, leaving every other ".max-width" element
+   on the site at its normal capped width. */
+@media (min-width: 768px){
+  .chair-detail.max-width{
+    max-width: 100% !important;
+    /* The theme's ".max-width" class only carries its own side padding
+       inside a <=1440px media query - at wider widths it relies entirely
+       on the 1420px cap plus auto margins to keep content off the browser
+       edge. Removing that cap here needs its own padding, or content runs
+       edge-to-edge on wide monitors. */
+    padding: 0 40px !important;
+    box-sizing: border-box !important;
+  }
+}
+.chair-detail.d-flex{
+  max-width: 1160px; /* reference image+info combined width (464px + 696px) - overridden to 100% at desktop below */
+  flex-wrap: wrap;
+}
+@media (min-width: 768px){
+  .chair-detail.d-flex{
+    max-width: 100%;
+  }
+}
+.chair-detail.d-flex > .chair,
+.chair-detail.d-flex > .chair-content{
+  flex: 0 0 100%;
+  max-width: 100%;
+}
+@media (min-width: 768px){
+  .chair-detail.d-flex{
+    flex-wrap: nowrap;
+  }
+  .chair-detail.d-flex > .chair{
+    flex: 0 0 40%;
+    max-width: 40%;
+  }
+  .chair-detail.d-flex > .chair-content{
+    flex: 0 0 60%;
+    max-width: 60%;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   4. PRODUCT TITLE (H1/H2)
+   Reference h1.page-title: 32px / 38.4px (1.2) / 700 / #1d1d1d,
+   margin: 0 0 10.4px.
+   -------------------------------------------------------------------------- */
+h2.product_title.entry-title{
+  font-family: var(--ref-font) !important;
+  font-size: 32px !important;
+  line-height: 38.4px !important;
+  font-weight: 700 !important;
+  color: var(--ref-text-strong) !important;
+  margin: 0 0 10.4px !important;
+}
+
+/* --------------------------------------------------------------------------
+   5. SHORT DESCRIPTION
+   Reference description <p>: 13px / 18.2px / 400 / #484848, no top padding.
+   -------------------------------------------------------------------------- */
+.chair-content p.pt-3{
+  font-family: var(--ref-font) !important;
+  font-size: 16px !important;
+  line-height: 22.4px !important;
+  font-weight: 400 !important;
+  color: var(--ref-text-muted) !important;
+  padding-top: 0 !important;
+  margin: 0 0 16px !important;
+}
+
+/* Long/full description body copy - rendered by the theme's own rich-text
+   line wrapper (".ewa-rteLine" per <div>, not by anything in this plugin),
+   so it isn't reached by the ".chair-content p.pt-3" short-description rule
+   above. Not found anywhere else in this codebase - it's theme/page-builder
+   markup. Confirmed rendering at 13px on the live product page (inherited
+   from the theme's body/.chair-content default, not from any dedicated
+   theme rule for this class) - the bare-class selector below is enough to
+   beat that inherited value, but ".chair-content div.ewa-rteLine" is added
+   too in case the theme ever ships its own dedicated, higher-specificity
+   rule for this class. */
+.ewa-rteLine,
+.chair-content div.ewa-rteLine{
+  font-family: var(--ref-font) !important;
+  font-size: 16px !important;
+  line-height: 22.4px !important;
+  color: var(--ref-text-muted) !important;
+}
+
+/* --------------------------------------------------------------------------
+   6. PRICE
+   Reference .current-price-value: 26px / 26px / 700 / #000000.
+   -------------------------------------------------------------------------- */
+/* Scoped to .bos_price.price (the single-product page's own price element)
+   only - .woocommerce-Price-amount.amount alone is used sitewide,
+   including tiny product cards (related products, shop grid), and an
+   unscoped 26px rule was oversizing prices there too. */
+.bos_price.price .woocommerce-Price-amount.amount{
+  font-family: var(--ref-font) !important;
+  font-size: 26px !important;
+  line-height: 26px !important;
+  font-weight: 700 !important;
+  color: var(--ref-price) !important;
+}
+
+/* The "AED" currency symbol is a nested span with its own explicit color
+   set elsewhere (theme default), so it doesn't just inherit the black
+   set above - forced black here specifically for the main price. */
+.bos_price.price .woocommerce-Price-currencySymbol{
+  color: var(--ref-price) !important;
+}
+
+/* Product cards (related products, shop grid) - the sale price sits in
+   <ins> there per single-product.php's related-products loop, sharing the
+   same base class as the single-product price above; kept small and
+   proportionate to the card instead of inheriting 26px. */
+.card .woocommerce-Price-amount.amount,
+.card-content .woocommerce-Price-amount.amount{
+  font-size: 15px !important;
+  line-height: 18px !important;
+  font-weight: 700 !important;
+}
+
+/* The struck-through regular price shares the same .woocommerce-Price-
+   amount.amount class as the current price above, so without this it
+   inherits the same 26px/700 - shrunk here specifically for <del> so the
+   crossed-out price reads as secondary, not equal weight to the real one. */
+del .woocommerce-Price-amount.amount{
+  font-size: 13px !important;
+  line-height: 13px !important;
+  font-weight: 400 !important;
+  color: var(--ref-text-muted) !important;
+}
+
+/* On the single-product page the plain "del" rule above never actually won:
+   .bos_price.price .woocommerce-Price-amount.amount (2 classes + 2 classes,
+   0-4-0) outranks del .woocommerce-Price-amount.amount (element + 2 classes,
+   0-2-1) regardless of !important or source order, so the del price stayed
+   locked at 26px there. This scopes the override to equal-or-higher
+   specificity (0-4-1) so it actually applies on that page. */
+.bos_price.price del .woocommerce-Price-amount.amount{
+  font-size: 13px !important;
+  line-height: 13px !important;
+  font-weight: 400 !important;
+  color: var(--ref-text-muted) !important;
+}
+
+/* Cards specifically: their <ins>/current price is already only 15px
+   (see rule above), so <del> at that same size no longer reads as
+   secondary there - shrunk further, smaller than the card's own current
+   price. */
+.card del .woocommerce-Price-amount.amount,
+.card-content del .woocommerce-Price-amount.amount{
+  font-size: 11px !important;
+  line-height: 13px !important;
+}
+
+/* --------------------------------------------------------------------------
+   7. VARIATION SECTION LABELS ("Table Top", "Workstation Leg",
+   "3D Acoustic Divider", "Dimension")
+   Reference .form-control-label: 13px / 18.2px / 700 / #484848,
+   padding 10.4px 0 6.5px (this padding is what produces the reference's
+   section rhythm - replicated here as margin since target labels don't sit
+   inside the same wrapper).
+   -------------------------------------------------------------------------- */
+p.bundle-option-label{
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  line-height: 18.2px !important;
+  font-weight: 700 !important;
+  text-transform: none !important;
+  color: var(--ref-text-muted) !important;
+  margin: 10.4px 0 6.5px !important;
+}
+
+/* --------------------------------------------------------------------------
+   8. SWATCH PILLS (Table Top, Workstation Leg, 3D Acoustic Divider)
+   Reference span.color: 65 x 65px, border-radius 0, no border by default;
+   hover/preview: 2px solid rgba(160,160,160,.25); selected (input:checked):
+   2px solid #414141 + 1px outline rgba(160,160,160,.25).
+   Target currently: 40x40, border-radius 3px, 1px #e2e2e2 border, selected
+   ring via box-shadow - all replaced below.
+   -------------------------------------------------------------------------- */
+.bc-sr-bundle-pill.bc-sr-bundle-pill--swatch{
+  width: 65px !important;
+  height: 65px !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 6.5px 6.5px 0 !important;
+}
+.bc-sr-bundle-pill.bc-sr-bundle-pill--swatch:hover{
+  border: 2px solid var(--ref-border-hover) !important;
+}
+.bc-sr-bundle-pill.bc-sr-bundle-pill--swatch.bc-sr-bundle-pill--selected{
+  border: 2px solid var(--ref-border-selected) !important;
+  outline: 1px solid var(--ref-border-hover) !important;
+  box-shadow: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   9. TEXT PILLS (Dimension buttons - same visual family as reference's
+   "Storage Options" / "Dimensions per Person" pills)
+   Reference .radio-label (unselected): border 0, padding 2px 6px.
+   Reference .radio-label (selected): border 2px solid #414141, padding
+   0 4px (the 2px border eats into the padding so the outer box size is
+   unchanged between states - replicated the same way here).
+   -------------------------------------------------------------------------- */
+.bc-sr-bundle-pill:not(.bc-sr-bundle-pill--swatch){
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  text-transform: none !important;
+  color: var(--ref-text-muted) !important;
+  background: transparent !important;
+  /* Small light-grey outline by default, not borderless - hover/selected
+     below still use their own thicker 2px accent border, which visually
+     replaces this one rather than stacking on top of it. */
+  border: 1px solid var(--ref-border-neutral) !important;
+  border-radius: 0 !important;
+  padding: 1px 5px !important;
+  margin: 0 6.5px 6.5px 0 !important;
+  box-shadow: none !important;
+}
+.bc-sr-bundle-pill:not(.bc-sr-bundle-pill--swatch):hover{
+  border: 2px solid var(--ref-border-hover) !important;
+  padding: 0 4px !important;
+}
+.bc-sr-bundle-pill:not(.bc-sr-bundle-pill--swatch).bc-sr-bundle-pill--selected{
+  border: 2px solid var(--ref-border-selected) !important;
+  padding: 0 4px !important;
+}
+
+/* --------------------------------------------------------------------------
+   10. QUANTITY STEPPER
+   Reference input[name=qty]: 1px solid #e3e3e3, background #ffffff,
+   padding 7.8px 13px, border-radius 0, height 46px.
+   -------------------------------------------------------------------------- */
+input[type="number"].qty,
+input.qty,
+.custom-quantity-field input.qty,
+.custom-quantity-field .quantity input.qty,
+.quantity input[name="quantity"],
+input[name="quantity"]{
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  line-height: normal !important;
+  /* Two rounds of plain color:#000 already lost to something more specific
+     - going wider this time: cover every property that could plausibly be
+     hiding the digit (text-fill-color for -webkit browsers, opacity,
+     text-indent, visibility), not just `color`, and add the bare
+     input[name="quantity"] selector as a fallback in case the actual
+     rendered class list ever differs from what was inspected. */
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  text-indent: 0 !important;
+  background-color: #ffffff !important;
+  border: 1px solid var(--ref-border-neutral) !important;
+  border-radius: 0 !important;
+  padding: 4px 8px !important;
+  /* Matches Add to Cart's 46px (section 11) so the two sit level in the
+     row instead of the shorter 34px stepper looking visually off next to
+     the taller button. */
+  height: 46px !important;
+  /* The real fix: confirmed via a fresh raw-HTML fetch that value="1" IS
+     present in the server-rendered <input> - this was never a color or
+     visibility problem. 13px of padding per side (26px total) with no
+     explicit width set meant this was inheriting the theme's own (likely
+     narrow) width for the input, squeezing the actual visible content area
+     down to near zero once that padding was added on top of it. Setting a
+     generous explicit width guarantees room for the digit regardless of
+     whatever the theme sets. */
+  width: 42px !important;
+  min-width: 42px !important;
+  text-align: center !important;
+  /* Without border-box, the 46px height rule above is CONTENT height only -
+     padding (15.6px) and border get added on top of it, growing the real
+     box past 46px and pushing the digit outside whatever fixed-height
+     wrapper the theme puts around this input, which is what made the
+     counter value disappear. */
+  box-sizing: border-box !important;
+  box-shadow: none !important;
+  /* The wrapper below now owns the single outer border around
+     minus/input/plus as one unit - the input keeps only thin dividers on
+     each side instead of its own full border, so the three pieces read as
+     one connected control instead of three separate boxes. */
+  border-left: 1px solid var(--ref-border-neutral) !important;
+  border-right: 1px solid var(--ref-border-neutral) !important;
+  border-top: none !important;
+  border-bottom: none !important;
+}
+/* Hides the browser's default up/down spinner arrows - a modern stepper
+   uses its own minus/plus buttons for that, so the native control is
+   redundant clutter competing with them for the same narrow input. */
+input[type="number"].qty::-webkit-inner-spin-button,
+input[type="number"].qty::-webkit-outer-spin-button,
+input[name="quantity"]::-webkit-inner-spin-button,
+input[name="quantity"]::-webkit-outer-spin-button{
+  -webkit-appearance: none !important;
+  margin: 0 !important;
+}
+input[type="number"].qty,
+input[name="quantity"]{
+  -moz-appearance: textfield !important;
+}
+
+/* --------------------------------------------------------------------------
+   10b. QUANTITY STEPPER - WRAPPER + MINUS/PLUS BUTTONS
+   Was entirely unstyled (theme/browser defaults) - minus, input and plus
+   rendered as three disconnected boxes. Redesigned as one connected,
+   compact control: smaller overall footprint (34px tall vs the original
+   46px, matched to the reference's actual button proportions rather than
+   the old full-height buttons), a light 4px rounding on the outer shape
+   only (overflow:hidden clips the square-edged children to that shape,
+   since border-radius:0 stays on the individual pieces so nothing looks
+   double-rounded), and transparent buttons that only pick up a light
+   fill on hover/press.
+   -------------------------------------------------------------------------- */
+.custom-quantity-field .quantity{
+  display: flex !important;
+  align-items: stretch !important;
+  width: max-content !important;
+  /* Matches Add to Cart's 46px height (section 11) - see the matching
+     comment on the input rule above. */
+  height: 46px !important;
+  border: 1px solid var(--ref-border-neutral) !important;
+  border-radius: 4px !important;
+  overflow: hidden !important;
+  background-color: #ffffff !important;
+  box-sizing: border-box !important;
+}
+.custom-quantity-field .quantity .minus,
+.custom-quantity-field .quantity .plus{
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 100% !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background-color: transparent !important;
+  border: none !important;
+  color: #000000 !important;
+  cursor: pointer !important;
+  transition: background-color .15s ease !important;
+}
+.custom-quantity-field .quantity .minus:hover,
+.custom-quantity-field .quantity .plus:hover{
+  background-color: #f2f2f2 !important;
+}
+.custom-quantity-field .quantity .minus:active,
+.custom-quantity-field .quantity .plus:active{
+  background-color: #e6e6e6 !important;
+}
+.custom-quantity-field .quantity .minus i,
+.custom-quantity-field .quantity .plus i{
+  font-size: 9px !important;
+  color: inherit !important;
+}
+
+/* --------------------------------------------------------------------------
+   10c. STOCK AVAILABILITY BADGE ("N available now")
+   Was a left-accent-bar box (frontend.css: border-left:3px solid #2ea44f,
+   square corners) - reshaped into a rounded capsule/pill with the green
+   accent moved to the bottom edge instead of the left edge as the "lower
+   bar". border-radius on the whole box already rounds the bottom border
+   at the pill's two ends along with it, which is what makes it read as
+   one connected capsule rather than a bar with rounded corners bolted on.
+   -------------------------------------------------------------------------- */
+.bc-sr-stock-display{
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  /* Fixed 120px per explicit request, not max-content - the text is
+     clipped with an ellipsis rather than overflowing/wrapping if it
+     doesn't fit, since a taller pill would break the 46px height match
+     below. */
+  width: 110px !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+  text-overflow: ellipsis !important;
+  /* Matches the quantity selector's 46px (section 10b) so the two read as
+     the same size when they sit near each other in the row. */
+  height: 46px !important;
+  box-sizing: border-box !important;
+  margin: 0 0 12px !important;
+  padding: 0 14px !important;
+  background: #f7f7f7 !important;
+  border: none !important;
+  border-bottom: 3px solid #000000 !important;
+  border-radius: 999px !important;
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  color: var(--ref-text) !important;
+  box-sizing: border-box !important;
+}
+@media (min-width: 768px){
+  .bc-sr-stock-display{
+    width: 112px !important;
+  }
+}
+.bc-sr-stock-display .bc-sr-available{
+  font-weight: 600 !important;
+}
+
+/* Guarantees the quantity selector and Add to Cart stay on one row on
+   desktop, regardless of the wider 460px button above - explicit, not
+   relying on the theme's own "d-flex" class alone. Add to Cart is fluid
+   width:100% below 768px (see section 11), which cannot share a nowrap
+   row with the quantity stepper without forcing horizontal overflow, so
+   mobile gets its own wrap override just below. */
+.bc-sr-quantity-cart-row{
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 12px !important;
+}
+@media (max-width: 767px){
+  .bc-sr-quantity-cart-row{
+    flex-wrap: wrap !important;
+  }
+  .bc-sr-quantity-cart-row .single_add_to_cart_button{
+    /* Fixed 294px on mobile, not fill-the-row - flex-grow:0 keeps it from
+       stretching back out despite the row wrapping, flex-basis matches
+       the width below since flex-basis (not width) drives a flex item's
+       rendered size. */
+    flex: 0 0 294px !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   11. ADD TO CART BUTTON
+   Reference .btn-primary.add-to-cart: background #5d8eb3, color #fff,
+   no border, border-radius 0, padding 13px 19.5px, font 13px/400,
+   no box-shadow. Hover: background #406e91 (from the reference stylesheet's
+   .btn-primary:hover rule).
+   Target currently: transparent bg, 2px black border, 6px radius outline
+   button - replaced with the reference's solid flat-blue treatment.
+   -------------------------------------------------------------------------- */
+.single_add_to_cart_button,
+.single_add_to_cart_button.single_add_to_cart_button,
+.chair-detail .chair-content .cart .d-flex .single_add_to_cart_button{
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  text-transform: none !important;
+  color: #ffffff !important;
+  background-color: var(--ref-accent) !important;
+  border: 1px solid #000000 !important;
+  border-radius: 6px !important;
+  padding: 13px 19.5px !important;
+  height: 46px !important;
+  /* Add to Cart's own width - Buy Now (.wpcbn-btn.single_add_to_cart_button,
+     2 classes) overrides this to 600px further down, since it also
+     carries this same base class. Mobile-first: fixed 294px below 768px
+     (this had no breakpoint at all before, so 460px was forcing
+     horizontal overflow on any phone-width screen) - 460px only once
+     there's room for it, matching the theme's own 768px breakpoint used
+     for this same button elsewhere. The .bc-sr-quantity-cart-row wrapper
+     (section above) carries the matching flex-basis:294px override for
+     mobile, since flex-basis - not width - drives a flex item's actual
+     rendered size there. */
+  width: 294px !important;
+  box-shadow: none !important;
+  transition: background-color .2s ease, color .2s ease;
+}
+@media (min-width: 768px){
+  .single_add_to_cart_button,
+  .single_add_to_cart_button.single_add_to_cart_button,
+  .chair-detail .chair-content .cart .d-flex .single_add_to_cart_button{
+    /* The theme sets "flex: 0 0 460px" on this same selector at this same
+       breakpoint (no !important) - flex-basis, not width, drives a flex
+       item's actual rendered size, so width:200px alone never took
+       effect; the button kept rendering at the theme's 460px flex-basis
+       regardless. Same lesson as the Buy Now button's width fix earlier -
+       flex-grow/shrink/basis all need to be pinned explicitly too. */
+    width: 200px !important;
+    flex-grow: 0 !important;
+    flex-shrink: 0 !important;
+    flex-basis: 200px !important;
+  }
+}
+/* Hover inverts to outline: black border, black text, no fill - not a
+   darker fill. The doubled-class selector above (and here) is a
+   specificity booster: the button also carries the theme's own
+   "bg-blue"/"border-0" utility classes, which are equal specificity
+   (single class) to a plain .single_add_to_cart_button rule - among
+   equal-specificity !important rules, whichever is DEFINED LAST in the
+   final stylesheet order wins, and that was apparently the theme's
+   utility classes, not this file, despite this file being enqueued with
+   bc-sr-frontend as an explicit dependency (that only orders it relative
+   to bc-sr-frontend, not relative to the theme's own separately-enqueued
+   CSS). Repeating the class doubles this rule's specificity so it wins
+   regardless of source order. */
+.single_add_to_cart_button:hover,
+.single_add_to_cart_button:focus,
+.single_add_to_cart_button.single_add_to_cart_button:hover,
+.single_add_to_cart_button.single_add_to_cart_button:focus,
+.chair-detail .chair-content .cart .d-flex .single_add_to_cart_button:hover,
+.chair-detail .chair-content .cart .d-flex .single_add_to_cart_button:focus{
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  border: 1px solid #000000 !important;
+}
+/* Target theme ships a higher-specificity rule -
+   `.chair-detail .chair-content .cart .d-flex .single_add_to_cart_button
+   { background-color: transparent !important }` (5 chained classes) - that
+   beats a plain `.single_add_to_cart_button` override regardless of
+   !important or source order, so the matching selector above is required
+   at the same specificity, not just the plain class. Kept here (plus
+   :disabled) so the disabled state renders reference blue at reduced
+   opacity instead of falling back to the theme's black-outline look. The
+   reference's own disabled state wasn't independently confirmed, so the
+   0.5 opacity is a reasonable, conservative placeholder - worth checking
+   against the reference if it ever shows a real disabled state. */
+.single_add_to_cart_button:disabled,
+.single_add_to_cart_button.disabled,
+.single_add_to_cart_button.single_add_to_cart_button:disabled,
+.single_add_to_cart_button.single_add_to_cart_button.disabled,
+.chair-detail .chair-content .cart .d-flex .single_add_to_cart_button:disabled,
+.chair-detail .chair-content .cart .d-flex .single_add_to_cart_button.disabled{
+  /* A solid muted grey, not opacity on top of black - opacity also fades
+     the white text and the border, which reads as "washed out" rather
+     than "dulled black". This is a fixed color so the dulled look is
+     consistent regardless of what's layered under it. */
+  background-color: var(--ref-disabled) !important;
+  border: none !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+  cursor: not-allowed !important;
+}
+
+/* --------------------------------------------------------------------------
+   11b. BUY NOW BUTTON - not part of the reference measurement (the wpc-buy-
+   now-button plugin is specific to this site), kept as the old outlined
+   black style rather than left unstyled: white background, black border,
+   black text, same size/radius/spacing as Add to Cart above so the two
+   sit consistently next to each other.
+   -------------------------------------------------------------------------- */
+.wpcbn-btn.single_add_to_cart_button{
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  text-transform: none !important;
+  color: #ffffff !important;
+  background-color: #000000 !important;
+  border: 1px solid #000000 !important;
+  border-radius: 6px !important;
+  padding: 13px 19.5px !important;
+  height: 46px !important;
+  /* Overrides Add to Cart's 460px above - this selector (2 classes) is
+     more specific than the plain .single_add_to_cart_button rule. Only
+     this button's own width - Add to Cart's 460px is untouched.
+     Mobile-first: fluid width:100% below 768px (same reasoning as Add to
+     Cart above) - the fixed 600px had no breakpoint at all and was
+     forcing this button, and the page around it, to overflow horizontally
+     on any phone-width screen. Fixed 600px only once there's room. */
+  width: 100% !important;
+  max-width: 100% !important;
+  /* The button is a flex item of the theme's own ".d-flex.flex-wrap"
+     row (form.cart > div.d-flex.flex-wrap...), not a block context - a
+     flex item's default flex-shrink:1 lets the browser compress it below
+     its own width regardless of !important (that property only decides
+     which CSS rule wins, it doesn't stop flexbox's own sizing algorithm
+     from shrinking an oversized item down to fit its line). This is why
+     every previous width bump rendered unchanged. flex-shrink:0 pins the
+     rendered size to the width above; flex-basis is set to match rather
+     than left at its "auto" default (which would otherwise derive from
+     content size, not the width set here). */
+  flex-grow: 0 !important;
+  flex-shrink: 0 !important;
+  flex-basis: 100% !important;
+  box-shadow: none !important;
+  transition: background-color .2s ease, color .2s ease;
+}
+@media (min-width: 768px){
+  .wpcbn-btn.single_add_to_cart_button{
+    /* Same size as Add to Cart (section 11). No longer aligned to
+       Add to Cart's own x-coordinate via margin-left - superseded by the
+       newer request in section 14 to sit inline directly after the
+       availability pill instead, on their own shared trailing row. */
+    width: 200px !important;
+    max-width: 200px !important;
+    flex-basis: 200px !important;
+  }
+}
+/* Same pattern as Add to Cart: hover inverts to outline, not a fill. */
+.wpcbn-btn.single_add_to_cart_button:hover,
+.wpcbn-btn.single_add_to_cart_button:focus{
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  border: 1px solid #000000 !important;
+}
+.wpcbn-btn.single_add_to_cart_button:disabled,
+.wpcbn-btn.single_add_to_cart_button.disabled{
+  /* Same solid dulled-black treatment as Add to Cart's disabled state,
+     not the normal white/outlined look - a non-clickable button should
+     read as "off", not just a lighter version of its normal outline. */
+  background-color: var(--ref-disabled) !important;
+  color: #ffffff !important;
+  border: none !important;
+  opacity: 1 !important;
+  cursor: not-allowed !important;
+}
+
+/* --------------------------------------------------------------------------
+   12. SPACING RHYTHM BETWEEN SECTIONS
+   Reference vertical gaps (measured top-to-top of consecutive labels):
+   Worksurface Finish -> Ace Frame Color   -> 119px
+   Ace Frame Color    -> Dimensions        -> 118px
+   Dimensions         -> Storage Options   ->  74px  (shorter row: text pills
+                                                     only, no 65px swatches)
+   Storage Options     -> Add to cart row  ->  87px
+   These are already produced by (8)/(9)'s row heights + this label's
+   10.4px/6.5px margin - no extra rule needed beyond #7 above. Verify visually
+   against the reference screenshot after applying; adjust bundle-option
+   wrapper margin-bottom by +/-2-3px only if plugin markup adds its own gap.
+   -------------------------------------------------------------------------- */
+
+/* --------------------------------------------------------------------------
+   13. PRODUCT DETAILS TAB ("Product Details" nav-pill + spec list)
+   Was theme defaults: 20px value text (much larger than the rest of this
+   redesigned page), a plain flex row where BOTH the label and value <p>
+   were set to width:100% (theme's own .group p rule), so they fought over
+   the same row instead of sitting in clean label/value columns, and no
+   divider or consistent spacing between rows.
+   Rebuilt as a proper spec list: fixed-width label column, single
+   consistent Raleway size matching the rest of the page, a thin divider
+   between rows, and the theme's mobile column-stack intent kept but fixed
+   (it already collapsed .group to flex-direction:column below 768px -
+   that part was fine, the desktop row layout above it was the broken
+   piece).
+   Selectors repeat the theme's own full chain
+   (.review .tab-content .tab-pane .content_tab ...) rather than a
+   shorter one - the theme's rules use that same full chain with
+   !important, and a shorter selector here would lose on specificity
+   despite also being !important (same pattern as the Add to Cart /
+   .chair-detail chain elsewhere in this file). */
+.review{
+  background-color: #ffffff !important;
+}
+.review .nav-pills{
+  border-bottom: 1px solid var(--ref-border-neutral) !important;
+}
+/* The theme centers this nav (.review .nav-pills{justify-content:center})
+   below 992px - overridden back to left-aligned here specifically for
+   mobile, per explicit request. */
+@media (max-width: 992px){
+  .review .nav-pills{
+    justify-content: flex-start !important;
+  }
+}
+.review .nav-pills li button{
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  text-transform: none !important;
+  color: var(--ref-text-muted) !important;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 2px solid transparent !important;
+  border-radius: 0 !important;
+  padding: 12px 0 !important;
+  margin-right: 32px !important;
+}
+.review .nav-pills li .active,
+.review .nav-pills li button.active{
+  color: var(--ref-text-strong) !important;
+  background: transparent !important;
+  border-bottom: 2px solid #000000 !important;
+}
+.review .tab-content{
+  border: none !important;
+  padding: 24px 0 !important;
+}
+.review .tab-content .tab-pane .content_tab .d-flex.gap-3{
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 0 48px !important;
+}
+.review .tab-content .tab-pane .content_tab .c_group{
+  flex: 1 1 320px !important;
+  min-width: 280px !important;
+}
+.review .tab-content .tab-pane .content_tab .group{
+  display: flex !important;
+  align-items: baseline !important;
+  padding: 10px 0 !important;
+  margin: 0 !important;
+  border-bottom: 1px solid var(--ref-border-neutral) !important;
+}
+.review .tab-content .tab-pane .content_tab .group:first-child{
+  padding-top: 0 !important;
+}
+.review .tab-content .tab-pane .content_tab .group .stronge,
+.review .tab-content .tab-pane .content_tab .group p{
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  line-height: 18.2px !important;
+  margin: 0 !important;
+}
+.review .tab-content .tab-pane .content_tab .group .stronge{
+  flex: 0 0 160px !important;
+  width: 160px !important;
+  font-weight: 700 !important;
+  color: var(--ref-text-strong) !important;
+}
+.review .tab-content .tab-pane .content_tab .group p:not(.stronge){
+  flex: 1 1 auto !important;
+  width: auto !important;
+  font-weight: 400 !important;
+  color: var(--ref-text-muted) !important;
+}
+@media (max-width: 767px){
+  .review .tab-content .tab-pane .content_tab .d-flex.gap-3{
+    flex-direction: column !important;
+    gap: 0 !important;
+  }
+  .review .tab-content .tab-pane .content_tab .group{
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 2px !important;
+  }
+  .review .tab-content .tab-pane .content_tab .group .stronge{
+    width: 100% !important;
+    flex: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   14. ROW ORDER - DIFFERENT ON MOBILE VS DESKTOP, PER EXPLICIT REQUEST
+   All four (.bc-sr-stock-display, .bc-sr-delivery-estimate-container,
+   .bc-sr-quantity-cart-row, the Buy Now button) are already direct flex
+   children of the same theme-rendered ".d-flex.flex-wrap" row inside
+   form.cart, with no markup changes needed - "order" plus forcing some
+   of the four to flex-basis:100% (so each claims a full line and pushes
+   everything after it down) is enough to arrange the rest purely via
+   CSS, and it can differ per breakpoint the same way.
+   Mobile (below 768px): pill first, then delivery estimate, then the
+   quantity/Add to Cart row (qty selector and Add to Cart already sit in
+   that fixed order inside that same row's own markup, so this satisfies
+   "qty selector then cart button" without a separate rule), then Buy Now
+   last (which stays width:100% there per section 11b, always alone on
+   its own row regardless of order).
+   Desktop (768px+): delivery estimate first, then the quantity/Add to
+   Cart row, then the pill and Buy Now share one trailing row together -
+   pill first, Buy Now second, both flowing inline since neither has
+   flex-basis:100% there (Buy Now is fixed 460px, see section 11b).
+   -------------------------------------------------------------------------- */
+.bc-sr-stock-display{
+  order: 0 !important;
+  margin: 0 0 12px !important;
+}
+.bc-sr-delivery-estimate-container{
+  flex: 0 0 100% !important;
+  order: 1 !important;
+}
+.bc-sr-quantity-cart-row{
+  flex: 0 0 100% !important;
+  order: 2 !important;
+}
+.wpcbn-btn.single_add_to_cart_button{
+  order: 3 !important;
+}
+@media (min-width: 768px){
+  .bc-sr-delivery-estimate-container{
+    order: 1 !important;
+  }
+  .bc-sr-quantity-cart-row{
+    order: 2 !important;
+  }
+  .bc-sr-stock-display{
+    order: 3 !important;
+    margin: 0 12px 0 0 !important;
+  }
+  .wpcbn-btn.single_add_to_cart_button{
+    order: 4 !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   15. BULK ORDER BANNER
+   Replaces the plain "For Larger Quantities, Please Contact Us"
+   WooCommerce error notice - frontend.js's initBulkOrderBanner() swaps
+   its markup for the .bc-sr-bulk-banner structure styled below (the
+   heading/body copy and phone number don't exist in the original notice
+   text at all, so this couldn't be done in CSS alone - only the WhatsApp
+   href is carried over from the real notice, everything else here is a
+   visual replacement of it).
+   Deliberately monochrome (black/white/grey only, no color) per explicit
+   request - a solid black circular icon border, black heading, black
+   button, everything else a shade of grey. Desktop: icon, then heading/
+   body, then a vertical divider, then the button+phone contact block, all
+   in one row. Below 900px the contact block stacks under the text with a
+   horizontal divider instead, since a vertical divider only makes sense
+   between two side-by-side columns.
+   -------------------------------------------------------------------------- */
+.bc-sr-bulk-banner{
+  display: flex !important;
+  align-items: center !important;
+  gap: 24px !important;
+  background: #ffffff !important;
+  border: 1px solid #e0e0e0 !important;
+  border-radius: 12px !important;
+  padding: 28px 32px !important;
+  margin: 0 0 24px !important;
+  box-shadow: none !important;
+  font-family: var(--ref-font) !important;
+}
+.bc-sr-bulk-banner__icon{
+  flex: 0 0 auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 56px !important;
+  height: 56px !important;
+  border: 1.5px solid #000000 !important;
+  border-radius: 50% !important;
+  color: #000000 !important;
+  font-size: 20px !important;
+}
+.bc-sr-bulk-banner__content{
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+.bc-sr-bulk-banner__heading{
+  font-family: var(--ref-font) !important;
+  font-size: 19px !important;
+  line-height: 24px !important;
+  font-weight: 700 !important;
+  color: #000000 !important;
+  margin: 0 0 6px !important;
+}
+.bc-sr-bulk-banner__text{
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  line-height: 19px !important;
+  font-weight: 400 !important;
+  color: #5a5a5a !important;
+  margin: 0 !important;
+  max-width: 520px !important;
+}
+.bc-sr-bulk-banner__divider{
+  flex: 0 0 auto !important;
+  align-self: stretch !important;
+  width: 1px !important;
+  background: #e0e0e0 !important;
+}
+.bc-sr-bulk-banner__contact{
+  flex: 0 0 auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 10px !important;
+}
+.bc-sr-bulk-banner__button{
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background-color: #000000 !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 8px !important;
+  padding: 11px 26px !important;
+  font-family: var(--ref-font) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  text-transform: none !important;
+  white-space: nowrap !important;
+  transition: background-color .2s ease !important;
+}
+.bc-sr-bulk-banner__button:hover,
+.bc-sr-bulk-banner__button:focus{
+  background-color: #2b2b2b !important;
+  color: #ffffff !important;
+}
+.bc-sr-bulk-banner__phone{
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  font-family: var(--ref-font) !important;
+  font-size: 12.5px !important;
+  color: #5a5a5a !important;
+  margin: 0 !important;
+  white-space: nowrap !important;
+}
+.bc-sr-bulk-banner__phone i{
+  color: #000000 !important;
+  font-size: 12px !important;
+}
+@media (max-width: 900px){
+  .bc-sr-bulk-banner{
+    flex-wrap: wrap !important;
+    padding: 24px !important;
+    gap: 16px !important;
+  }
+  .bc-sr-bulk-banner__content{
+    flex: 1 1 calc(100% - 80px) !important;
+  }
+  .bc-sr-bulk-banner__divider{
+    width: 100% !important;
+    height: 1px !important;
+    align-self: auto !important;
+  }
+  .bc-sr-bulk-banner__contact{
+    width: 100% !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+  }
+}
+@media (max-width: 480px){
+  .bc-sr-bulk-banner__contact{
+    flex-direction: column !important;
+    align-items: flex-start !important;
+  }
+  .bc-sr-bulk-banner__button{
+    width: 100% !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   15b. BULK ORDER POPUP MODAL
+   Per explicit request, the section 15 banner above no longer renders
+   inline in the page - frontend.js's showBulkOrderModal() now shows the
+   same content as a centered popup instead (the original notice is
+   removed outright rather than replaced in place). Reuses the same
+   .bc-sr-bulk-banner__* content classes (icon/heading/text/divider/
+   contact/button/phone, already styled above) so the visual language
+   matches, with modal-scoped overrides here to switch the layout from
+   the banner's horizontal row to a centered vertical stack that fits a
+   narrow dialog box - and to size/space things for that context instead.
+   -------------------------------------------------------------------------- */
+.bc-sr-bulk-modal-overlay{
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  background: rgba(0, 0, 0, .55) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 20px !important;
+  box-sizing: border-box !important;
+  z-index: 999999 !important;
+}
+/* Prevents the page behind the modal from scrolling while it's open. */
+body.bc-sr-bulk-modal-open{
+  overflow: hidden !important;
+}
+.bc-sr-bulk-modal{
+  position: relative !important;
+  background: #ffffff !important;
+  border-radius: 12px !important;
+  width: 100% !important;
+  max-width: 420px !important;
+  padding: 40px 32px 32px !important;
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  text-align: center !important;
+  font-family: var(--ref-font) !important;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .25) !important;
+}
+.bc-sr-bulk-modal__close{
+  position: absolute !important;
+  top: 10px !important;
+  right: 10px !important;
+  width: 32px !important;
+  height: 32px !important;
+  border: none !important;
+  background: transparent !important;
+  color: #5a5a5a !important;
+  font-size: 22px !important;
+  line-height: 1 !important;
+  padding: 0 !important;
+  cursor: pointer !important;
+  transition: color .15s ease !important;
+}
+.bc-sr-bulk-modal__close:hover{
+  color: #000000 !important;
+}
+.bc-sr-bulk-modal .bc-sr-bulk-banner__icon{
+  margin: 0 0 16px !important;
+}
+.bc-sr-bulk-modal .bc-sr-bulk-banner__heading{
+  margin: 0 0 10px !important;
+}
+.bc-sr-bulk-modal .bc-sr-bulk-banner__text{
+  max-width: none !important;
+  margin: 0 0 20px !important;
+}
+.bc-sr-bulk-modal .bc-sr-bulk-banner__divider{
+  width: 100% !important;
+  height: 1px !important;
+  align-self: auto !important;
+  margin: 0 0 20px !important;
+}
+.bc-sr-bulk-modal .bc-sr-bulk-banner__contact{
+  width: 100% !important;
+  align-items: center !important;
+}
+.bc-sr-bulk-modal .bc-sr-bulk-banner__button{
+  width: 100% !important;
+}
+.bc-sr-bulk-modal .bc-sr-bulk-banner__phone{
+  justify-content: center !important;
+}
+
+/* ==========================================================================
+   NOT covered above (reference data not fully captured - verify manually):
+   - Mobile/tablet breakpoints: reference was only measured at ~1519px
+     desktop width, so no responsive values were originally extracted -
+     every fixed px width in this file applied unconditionally at every
+     viewport size, which broke the whole page layout on phones (image and
+     info column locked to a 40:60 split, Add to Cart/Buy Now forced to
+     460px/600px). Fixed with explicit mobile-first @media (min-width:768px)
+     overrides on sections 3, 11 and 11b, plus a max-width:767px wrap
+     override on .bc-sr-quantity-cart-row - the fixed desktop values now
+     only apply at 768px and up, matching the theme's own breakpoint.
+   - Sidebar ("You might also like") module: target page has no equivalent
+     block, so no sidebar styling was ported.
+   - Image gallery thumbnail strip styling (reference shows a single small
+     thumbnail under the main image) - target's gallery markup wasn't
+     inspected in detail; restyle its thumbnail size/border to 1px
+     solid var(--ref-border-neutral), 0 border-radius if present.
+   ========================================================================== */
